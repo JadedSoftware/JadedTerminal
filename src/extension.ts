@@ -1,0 +1,1274 @@
+import * as vscode from 'vscode';
+import * as path from 'path';
+import * as os from 'os';
+import * as fs from 'fs';
+import * as net from 'net';
+import { AgentState, Group, Layout, Root, Split, TermMeta, TermConfig, ToWebview, FromWebview, Preset, PresetGroup, PresetTerminal } from './protocol';
+
+// ---------------------------------------------------------------------------
+// node-pty: borrowed from VS Code's own install so we never have to rebuild a
+// native module against VS Code's Electron version.
+// ---------------------------------------------------------------------------
+interface IDisposable { dispose(): void }
+interface IPty {
+  readonly pid: number;
+  onData(cb: (d: string) => void): IDisposable;
+  onExit(cb: (e: { exitCode: number; signal?: number }) => void): IDisposable;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  kill(signal?: string): void;
+}
+interface PtyModule {
+  spawn(file: string, args: string[] | string, opts: Record<string, unknown>): IPty;
+}
+
+let ptyModule: PtyModule | undefined;
+function loadPty(): PtyModule {
+  if (ptyModule) { return ptyModule; }
+  const errors: string[] = [];
+  for (const rel of ['node_modules.asar/node-pty', 'node_modules/node-pty', 'node_modules.asar.unpacked/node-pty']) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      ptyModule = require(path.join(vscode.env.appRoot, rel)) as PtyModule;
+      return ptyModule;
+    } catch (e) {
+      errors.push(`${rel}: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(`GroupTerm could not load VS Code's node-pty.\n${errors.join('\n')}`);
+}
+
+// ---------------------------------------------------------------------------
+// Shell profiles (mirrors terminal.integrated.profiles.* / defaultProfile.*)
+// ---------------------------------------------------------------------------
+interface ResolvedProfile { name: string; path: string; args: string[]; icon?: string; color?: string; env?: Record<string, string | null> }
+
+function platformKey(): 'windows' | 'osx' | 'linux' {
+  return process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+}
+
+function onPath(exe: string): string | undefined {
+  const dirs = (process.env.PATH ?? '').split(path.delimiter);
+  for (const d of dirs) {
+    if (!d) { continue; }
+    const p = path.join(d, exe);
+    try { if (fs.statSync(p).isFile()) { return p; } } catch { /* not here */ }
+  }
+  return undefined;
+}
+
+function firstExisting(paths: (string | undefined)[]): string | undefined {
+  for (const p of paths) {
+    if (!p) { continue; }
+    if (path.isAbsolute(p)) { if (fs.existsSync(p)) { return p; } }
+    else { const found = onPath(p); if (found) { return found; } }
+  }
+  return undefined;
+}
+
+function builtinProfiles(): Record<string, ResolvedProfile> {
+  const out: Record<string, ResolvedProfile> = {};
+  if (process.platform === 'win32') {
+    const sys = process.env.SystemRoot ?? 'C:\\WINDOWS';
+    const pwsh = firstExisting(['pwsh.exe', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe']);
+    const winps = `${sys}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    out['PowerShell'] = { name: 'PowerShell', path: pwsh ?? winps, args: [], icon: 'terminal-powershell' };
+    if (pwsh) { out['Windows PowerShell'] = { name: 'Windows PowerShell', path: winps, args: [], icon: 'terminal-powershell' }; }
+    out['Command Prompt'] = { name: 'Command Prompt', path: `${sys}\\System32\\cmd.exe`, args: [], icon: 'terminal-cmd' };
+    const bash = firstExisting(['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe']);
+    if (bash) { out['Git Bash'] = { name: 'Git Bash', path: bash, args: ['--login', '-i'], icon: 'terminal-git-bash' }; }
+  } else {
+    const sh = process.env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+    out[path.basename(sh)] = { name: path.basename(sh), path: sh, args: [], icon: 'terminal' };
+    for (const s of ['bash', 'zsh', 'fish', 'pwsh']) {
+      const p = onPath(s);
+      if (p && !out[s]) { out[s] = { name: s, path: p, args: [], icon: 'terminal' }; }
+    }
+  }
+  return out;
+}
+
+function getProfiles(): Record<string, ResolvedProfile> {
+  const cfg = vscode.workspace.getConfiguration('terminal.integrated');
+  const user = cfg.get<Record<string, any>>(`profiles.${platformKey()}`) ?? {};
+  const result = builtinProfiles();
+  for (const [name, p] of Object.entries(user)) {
+    if (p === null) { delete result[name]; continue; }
+    if (!p || typeof p !== 'object') { continue; }
+    const paths: string[] = Array.isArray(p.path) ? p.path : p.path ? [p.path] : [];
+    const base = result[name];
+    const resolved = paths.length ? firstExisting(paths.map(expandVars)) : base?.path;
+    if (!resolved) { continue; } // source-only / unavailable profile
+    const icon = typeof p.icon === 'string' ? p.icon : (p.icon?.id ?? base?.icon);
+    result[name] = {
+      name,
+      path: resolved,
+      args: Array.isArray(p.args) ? p.args : typeof p.args === 'string' ? [p.args] : (base?.args ?? []),
+      icon,
+      color: p.color,
+      env: p.env,
+    };
+  }
+  return result;
+}
+
+function defaultProfile(): ResolvedProfile {
+  const profiles = getProfiles();
+  const name = vscode.workspace.getConfiguration('terminal.integrated').get<string>(`defaultProfile.${platformKey()}`);
+  return (name && profiles[name]) || Object.values(profiles)[0];
+}
+
+function expandVars(s: string): string {
+  return s
+    .replace(/\$\{env:([^}]+)\}/g, (_, v) => process.env[v] ?? '')
+    .replace(/\$\{userHome\}/g, os.homedir())
+    .replace(/\$\{workspaceFolder\}/g, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '')
+    .replace(/%([^%]+)%/g, (m, v) => process.env[v] ?? m);
+}
+
+function defaultCwd(): string {
+  const configured = vscode.workspace.getConfiguration('terminal.integrated').get<string>('cwd');
+  if (configured) {
+    const c = expandVars(configured);
+    if (fs.existsSync(c)) { return c; }
+  }
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir();
+}
+
+function buildEnv(profile: ResolvedProfile): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) { continue; }
+    // Strip extension-host internals so child processes (e.g. `code`) behave like a normal terminal.
+    if (k === 'ELECTRON_RUN_AS_NODE' || k === 'ELECTRON_NO_ATTACH_CONSOLE') { continue; }
+    if (k.startsWith('VSCODE_') && k !== 'VSCODE_IPC_HOOK_CLI' && !k.startsWith('VSCODE_GIT_')) { continue; }
+    env[k] = v;
+  }
+  env.TERM_PROGRAM = 'vscode';
+  env.TERM_PROGRAM_VERSION = vscode.version;
+  env.COLORTERM = 'truecolor';
+  if (process.platform !== 'win32') { env.TERM = 'xterm-256color'; }
+  const apply = (extra?: Record<string, string | null>) => {
+    for (const [k, v] of Object.entries(extra ?? {})) {
+      if (v === null) { delete env[k]; } else { env[k] = expandVars(String(v)); }
+    }
+  };
+  apply(vscode.workspace.getConfiguration('terminal.integrated').get<Record<string, string | null>>(`env.${platformKey()}`));
+  apply(profile.env);
+  return env;
+}
+
+function termConfig(): TermConfig {
+  const t = vscode.workspace.getConfiguration('terminal.integrated');
+  const ed = vscode.workspace.getConfiguration('editor');
+  const g = vscode.workspace.getConfiguration('groupterm');
+  const cursor = t.get<string>('cursorStyle') ?? 'block';
+  const release = os.release().split('.');
+  return {
+    fontFamily: t.get<string>('fontFamily') || ed.get<string>('fontFamily') || 'Consolas, "Courier New", monospace',
+    fontSize: t.get<number>('fontSize') || ed.get<number>('fontSize') || 14,
+    lineHeight: t.get<number>('lineHeight') || 1,
+    letterSpacing: t.get<number>('letterSpacing') || 0,
+    fontWeight: String(t.get('fontWeight') ?? 'normal'),
+    fontWeightBold: String(t.get('fontWeightBold') ?? 'bold'),
+    cursorStyle: cursor === 'line' ? 'bar' : cursor === 'underline' ? 'underline' : 'block',
+    cursorBlink: t.get<boolean>('cursorBlinking') ?? false,
+    scrollback: t.get<number>('scrollback') ?? 1000,
+    minimumContrastRatio: t.get<number>('minimumContrastRatio') ?? 4.5,
+    drawBoldTextInBrightColors: t.get<boolean>('drawBoldTextInBrightColors') ?? true,
+    rightClickBehavior: t.get<string>('rightClickBehavior') ?? (process.platform === 'win32' ? 'copyPaste' : 'selectWord'),
+    windowsBuild: process.platform === 'win32' ? Number(release[2] ?? 0) : undefined,
+    borderWidth: g.get<number>('borderWidth') ?? 2,
+    shiftEnterSequence: g.get<string>('shiftEnterSequence') ?? '',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sessions and layout
+// ---------------------------------------------------------------------------
+class Session {
+  pending = '';
+  flushTimer: NodeJS.Timeout | undefined;
+  replay: string[] = [];
+  replayLen = 0;
+  cols = 80;
+  rows = 24;
+  readonly started = Date.now();
+  constructor(readonly id: string, readonly pty: IPty) { }
+}
+
+const LAYOUT_KEY = 'groupterm.layout';
+const COLORS: { label: string; id?: string }[] = [
+  { label: 'Default (no colour)' },
+  { label: 'Red', id: 'terminal.ansiRed' },
+  { label: 'Green', id: 'terminal.ansiGreen' },
+  { label: 'Yellow', id: 'terminal.ansiYellow' },
+  { label: 'Blue', id: 'terminal.ansiBlue' },
+  { label: 'Magenta', id: 'terminal.ansiMagenta' },
+  { label: 'Cyan', id: 'terminal.ansiCyan' },
+  { label: 'White', id: 'terminal.ansiWhite' },
+  { label: 'Black', id: 'terminal.ansiBlack' },
+];
+
+function uid(prefix: string): string {
+  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+}
+
+interface Host {
+  kind: 'view' | 'editor';
+  view?: vscode.WebviewView;
+  panel?: vscode.WebviewPanel;
+  webview: vscode.Webview;
+  ready: boolean;
+  /** Each host shows its own terminal; the list and groups are shared. */
+  activeId?: string;
+  dispose?: () => void;
+}
+
+class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
+  private layout: Layout;
+  private sessions = new Map<string, Session>();
+  /** Every open GroupTerm UI: the bottom-panel view and any editor tabs. They share terminals and groups. */
+  private hosts = new Set<Host>();
+  /** The host the user interacted with last; new terminals and reveals go there. */
+  private lastHost: Host | undefined;
+  private saveTimer: NodeJS.Timeout | undefined;
+  private codicons: string[] | undefined;
+  private disposables: vscode.Disposable[] = [];
+  /** Named pipe the agent hook script (media/hook.js) reports to; passed to every shell as GROUPTERM_PIPE. */
+  readonly pipePath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\groupterm-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+    : path.join(os.tmpdir(), `groupterm-${process.pid}-${Math.random().toString(36).slice(2, 8)}.sock`);
+  private pipeServer: net.Server | undefined;
+
+  constructor(private readonly ctx: vscode.ExtensionContext) {
+    const saved = ctx.workspaceState.get<Layout>(LAYOUT_KEY);
+    this.layout = saved && Array.isArray(saved.groups)
+      ? saved
+      : { roots: [], groups: [], splits: {}, terms: {}, listWidth: 220 };
+    this.normalize();
+    this.startPipe();
+    this.disposables.push(vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('terminal.integrated') || e.affectsConfiguration('editor.fontFamily') || e.affectsConfiguration('editor.fontSize') || e.affectsConfiguration('groupterm')) {
+        this.post({ type: 'config', config: termConfig() });
+      }
+    }));
+  }
+
+  /** Re-spawn shells for a layout saved by a previous window session. */
+  restore(): void {
+    const restore = vscode.workspace.getConfiguration('groupterm').get<boolean>('restoreLayout') ?? true;
+    const old = this.layout;
+    if (!restore) {
+      this.layout = { roots: old.roots, groups: old.groups.map(g => ({ ...g, termIds: [] })), splits: {}, terms: {}, listWidth: old.listWidth };
+      this.save();
+      return;
+    }
+    const profiles = getProfiles();
+    for (const g of old.groups) {
+      for (const id of [...g.termIds]) {
+        const meta = old.terms[id];
+        if (!meta) { g.termIds = g.termIds.filter(t => t !== id); continue; }
+        delete meta.agent;
+        const profile = (meta.profile && profiles[meta.profile]) || defaultProfile();
+        const cwd = fs.existsSync(meta.cwd) ? meta.cwd : defaultCwd();
+        if (!this.spawn(meta.id, profile, cwd)) {
+          g.termIds = g.termIds.filter(t => t !== id);
+          delete old.terms[id];
+        }
+      }
+    }
+    if (old.activeId && !old.terms[old.activeId]) { old.activeId = undefined; }
+    this.save();
+  }
+
+  // ---- webview ---------------------------------------------------------------
+  resolveWebviewView(view: vscode.WebviewView): void {
+    const host = this.attach(view.webview, { kind: 'view', view });
+    view.onDidDispose(() => this.detach(host));
+    view.onDidChangeVisibility(() => { if (view.visible) { this.hostFocused(host); } });
+  }
+
+  /** Open GroupTerm as an editor tab (or adopt one VS Code restored after a reload). */
+  openEditor(existing?: vscode.WebviewPanel): vscode.WebviewPanel {
+    const already = !existing && this.editorHosts()[0]?.panel;
+    if (already) {
+      already.reveal(undefined, false);
+      return already;
+    }
+    const panel = existing ?? vscode.window.createWebviewPanel('groupterm.editor', 'GroupTerm',
+      { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+      { enableScripts: true, retainContextWhenHidden: true });
+    panel.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'icon.svg');
+    const host = this.attach(panel.webview, { kind: 'editor', panel });
+    this.lastHost = host;
+    panel.onDidDispose(() => this.detach(host));
+    panel.onDidChangeViewState(e => { if (e.webviewPanel.active) { this.hostFocused(host); } });
+    this.updateParked();
+    return panel;
+  }
+
+  /** Close the editor tab(s) and bring GroupTerm back to its panel/sidebar view. */
+  private async moveToPanel(): Promise<void> {
+    for (const h of this.editorHosts()) { h.panel?.dispose(); }
+    await vscode.commands.executeCommand('groupterm.view.focus');
+  }
+
+  private attach(webview: vscode.Webview, h: Pick<Host, 'kind' | 'view' | 'panel'>): Host {
+    const host: Host = { ...h, webview, ready: false, activeId: this.layout.activeId };
+    this.hosts.add(host);
+    const dist = vscode.Uri.joinPath(this.ctx.extensionUri, 'dist');
+    webview.options = { enableScripts: true, localResourceRoots: [dist] };
+    webview.html = this.html(webview, dist);
+    const sub = webview.onDidReceiveMessage((m: FromWebview) => this.onMessage(host, m));
+    host.dispose = () => sub.dispose();
+    return host;
+  }
+
+  private detach(host: Host): void {
+    host.dispose?.();
+    this.hosts.delete(host);
+    if (this.lastHost === host) { this.lastHost = this.editorHosts()[0] ?? [...this.hosts].pop(); }
+    this.updateParked();
+  }
+
+  private editorHosts(): Host[] {
+    return [...this.hosts].filter(h => h.kind === 'editor');
+  }
+
+  /** While GroupTerm lives in an editor tab, the panel/sidebar view only shows a pointer to it. */
+  private isParked(h: Host): boolean {
+    return h.kind === 'view' && this.editorHosts().length > 0;
+  }
+
+  private updateParked(): void {
+    for (const h of this.hosts) { this.post({ type: 'parked', parked: this.isParked(h) }, h); }
+    if (this.lastHost && this.isParked(this.lastHost)) { this.lastHost = this.editorHosts()[0]; }
+  }
+
+  private hostFocused(host: Host): void {
+    if (this.isParked(host)) { return; }
+    this.lastHost = host;
+    if (host.activeId && this.layout.terms[host.activeId]) { this.layout.activeId = host.activeId; }
+  }
+
+  private html(webview: vscode.Webview, dist: vscode.Uri): string {
+    const nonce = uid('n');
+    const u = (f: string) => webview.asWebviewUri(vscode.Uri.joinPath(dist, f)).toString();
+    const csp = [
+      `default-src 'none'`,
+      `style-src ${webview.cspSource} 'unsafe-inline'`,
+      `font-src ${webview.cspSource}`,
+      `img-src ${webview.cspSource} data:`,
+      `script-src 'nonce-${nonce}'`,
+    ].join('; ');
+    return `<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<link rel="stylesheet" href="${u('codicon.css')}" id="vscode-codicon-stylesheet">
+<link rel="stylesheet" href="${u('xterm.css')}">
+<link rel="stylesheet" href="${u('webview.css')}">
+</head><body>
+<div id="root">
+  <div id="main">
+    <div id="frame">
+      <div id="terms"></div>
+      <div id="empty" class="hidden">
+        <p>No terminals.</p>
+        <button data-action="newTerminal">New Terminal</button>
+      </div>
+    </div>
+  </div>
+  <div id="splitter"></div>
+  <div id="side">
+    <div id="toolbar"></div>
+    <div id="list" data-vscode-context='{"webviewSection":"list","preventDefaultContextMenuItems":true}'></div>
+  </div>
+</div>
+<div id="parked" class="hidden">
+  <p>GroupTerm is open in an editor tab.</p>
+  <div>
+    <button data-action="showEditor">Show It</button>
+    <button data-action="moveToPanel" class="secondary">Move Back Here</button>
+  </div>
+</div>
+<script nonce="${nonce}" src="${u('webview.js')}"></script>
+</body></html>`;
+  }
+
+  /** Send to one host, or broadcast to every ready host. */
+  private post(msg: ToWebview, host?: Host): void {
+    for (const h of host ? [host] : this.hosts) {
+      if (h.ready) { void h.webview.postMessage(msg); }
+    }
+  }
+
+  /**
+   * Keep splits valid after any change: members live in one group, sit next to each other,
+   * and a split with fewer than two terminals turns back into a plain terminal.
+   */
+  private tidySplits(): void {
+    const { groups, terms, splits } = this.layout;
+    const home = new Map<string, string>();
+    const members = new Map<string, string[]>();
+    for (const g of groups) {
+      for (const id of g.termIds) {
+        const t = terms[id];
+        const sid = t?.splitId;
+        if (!t || !sid) { continue; }
+        if (!splits[sid]) { delete t.splitId; continue; }
+        if (!home.has(sid)) { home.set(sid, g.id); }
+        if (home.get(sid) !== g.id) { delete t.splitId; continue; }
+        members.set(sid, [...(members.get(sid) ?? []), id]);
+      }
+    }
+    for (const sid of Object.keys(splits)) {
+      const m = members.get(sid) ?? [];
+      if (m.length < 2) {
+        for (const id of m) { delete terms[id].splitId; }
+        delete splits[sid];
+      }
+    }
+    for (const g of groups) {
+      const out: string[] = [];
+      const done = new Set<string>();
+      for (const id of g.termIds) {
+        const sid = terms[id]?.splitId;
+        if (!sid) { out.push(id); continue; }
+        if (done.has(sid)) { continue; }
+        done.add(sid);
+        out.push(...g.termIds.filter(x => terms[x]?.splitId === sid));
+      }
+      g.termIds = out;
+    }
+  }
+
+  private pushState(): void {
+    this.tidySplits();
+    for (const h of this.hosts) {
+      if (h.activeId && !this.layout.terms[h.activeId]) { h.activeId = undefined; }
+      h.activeId ??= this.layout.activeId;
+      this.post({ type: 'state', layout: { ...this.layout, activeId: h.activeId } }, h);
+      if (h.panel) {
+        const name = h.activeId ? this.layout.terms[h.activeId]?.name : undefined;
+        h.panel.title = name ? `${name} — GroupTerm` : 'GroupTerm';
+      }
+    }
+    this.save();
+  }
+
+  private flush(s: Session): void {
+    if (s.flushTimer) { clearTimeout(s.flushTimer); s.flushTimer = undefined; }
+    if (!s.pending) { return; }
+    const data = s.pending; s.pending = '';
+    this.post({ type: 'data', id: s.id, data });
+  }
+
+  private save(): void {
+    if (this.saveTimer) { clearTimeout(this.saveTimer); }
+    this.saveTimer = setTimeout(() => { void this.ctx.workspaceState.update(LAYOUT_KEY, this.layout); }, 250);
+  }
+
+  private onMessage(host: Host, m: FromWebview): void {
+    switch (m.type) {
+      case 'ready': {
+        // Deliver pending bytes to the hosts that are already live; this host gets them via the replay.
+        host.ready = false;
+        const replay: Record<string, string> = {};
+        for (const [id, s] of this.sessions) { this.flush(s); replay[id] = s.replay.join(''); }
+        host.ready = true;
+        if (host.activeId && !this.layout.terms[host.activeId]) { host.activeId = undefined; }
+        host.activeId ??= this.layout.activeId;
+        this.post({ type: 'init', layout: { ...this.layout, activeId: host.activeId }, config: termConfig(), replay, hostKind: host.kind, parked: this.isParked(host) }, host);
+        if (!this.isParked(host)) { this.lastHost ??= host; }
+        if (this.layout.groups.every(g => g.termIds.length === 0)) { this.newTerminal(); } else { this.pushState(); }
+        break;
+      }
+      case 'hostFocus': this.hostFocused(host); break;
+      case 'input': {
+        this.sessions.get(m.id)?.pty.write(m.data);
+        // Typing into a waiting/finished agent means it has been answered or seen.
+        const a = this.layout.terms[m.id]?.agent;
+        if (a && (a.state === 'waiting' || a.state === 'done') && !/^\x1b\[(?:[IO]|<[\d;]+[mM])$/.test(m.data)) {
+          a.state = a.state === 'waiting' ? 'busy' : 'idle';
+          this.pushState();
+        } else if (a?.state === 'busy' && (m.data === '\x1b' || m.data === '\x03')) {
+          // Esc / Ctrl+C interrupts the turn, and no Stop hook fires for that.
+          a.state = 'idle';
+          this.pushState();
+        }
+        break;
+      }
+      case 'resize': {
+        const s = this.sessions.get(m.id);
+        if (s && m.cols > 0 && m.rows > 0 && (s.cols !== m.cols || s.rows !== m.rows)) {
+          s.cols = m.cols; s.rows = m.rows;
+          try { s.pty.resize(m.cols, m.rows); } catch { /* exited */ }
+        }
+        break;
+      }
+      case 'select': this.select(host, m.id); break;
+      case 'command': void vscode.commands.executeCommand(`groupterm.${m.command}`, m.arg); break;
+      case 'move': this.move(m.id, m.groupId, m.beforeId, m.joinId); break;
+      case 'moveSplit': this.moveSplit(m.splitId, m.groupId, m.beforeId); break;
+      case 'toggleSplit': {
+        const sp = this.layout.splits[m.splitId];
+        if (sp) { sp.collapsed = !sp.collapsed; this.pushState(); }
+        break;
+      }
+      case 'moveGroup': this.moveGroup(m.groupId, m.rootId, m.beforeGroupId); break;
+      case 'moveRoot': this.moveRoot(m.rootId, m.beforeRootId); break;
+      case 'toggleRoot': {
+        const r = this.root(m.rootId);
+        if (r) { r.collapsed = !r.collapsed; this.pushState(); }
+        break;
+      }
+      case 'toggleGroup': {
+        const g = this.group(m.groupId);
+        if (g) { g.collapsed = !g.collapsed; this.pushState(); }
+        break;
+      }
+      case 'listWidth': this.layout.listWidth = m.width; this.save(); break;
+      case 'copy': void vscode.env.clipboard.writeText(m.text); break;
+      case 'paste': void vscode.env.clipboard.readText().then(text => this.post({ type: 'paste', id: m.id, text }, host)); break;
+      case 'openLink': void vscode.env.openExternal(vscode.Uri.parse(m.url)); break;
+      case 'checkPaths': this.post({ type: 'pathsResult', reqId: m.reqId, resolved: m.paths.map(p => this.resolvePath(m.id, p) ?? null) }, host); break;
+      case 'openFile': void this.openFile(m.path, m.line, m.col); break;
+    }
+  }
+
+  // ---- paths / links -----------------------------------------------------------
+  private resolvePath(termId: string, p: string): string | undefined {
+    const tryStat = (f: string) => { try { return fs.statSync(f).isFile() ? f : undefined; } catch { return undefined; } };
+    if (path.isAbsolute(p)) { return tryStat(p); }
+    const bases = [this.layout.terms[termId]?.cwd, ...(vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath)];
+    for (const b of bases) {
+      if (!b) { continue; }
+      const r = tryStat(path.resolve(b, p));
+      if (r) { return r; }
+    }
+    return undefined;
+  }
+
+  private async openFile(file: string, line?: number, col?: number): Promise<void> {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+    const pos = new vscode.Position(Math.max(0, (line ?? 1) - 1), Math.max(0, (col ?? 1) - 1));
+    await vscode.window.showTextDocument(doc, { selection: line ? new vscode.Range(pos, pos) : undefined, preview: false });
+  }
+
+  // ---- terminals ---------------------------------------------------------------
+  private spawn(id: string, profile: ResolvedProfile, cwd: string, command?: string): boolean {
+    let p: IPty;
+    try {
+      p = loadPty().spawn(profile.path, profile.args, {
+        name: 'xterm-256color', cols: 80, rows: 24, cwd, useConpty: true,
+        env: { ...buildEnv(profile), GROUPTERM_TERM_ID: id, GROUPTERM_PIPE: this.pipePath },
+      });
+    } catch (e) {
+      void vscode.window.showErrorMessage(`GroupTerm: failed to start ${profile.path}: ${(e as Error).message}`);
+      return false;
+    }
+    const s = new Session(id, p);
+    this.sessions.set(id, s);
+    const maxReplay = vscode.workspace.getConfiguration('groupterm').get<number>('scrollbackReplayChars') ?? 2_000_000;
+    let commandSent = !command;
+    p.onData(d => {
+      if (!commandSent) {
+        // Wait for the shell's first output (its prompt), then type the preset's startup command.
+        commandSent = true;
+        setTimeout(() => { if (this.sessions.get(id) === s) { s.pty.write(`${command}\r`); } }, 400);
+      }
+      s.replay.push(d);
+      s.replayLen += d.length;
+      while (s.replayLen > maxReplay && s.replay.length > 1) { s.replayLen -= s.replay.shift()!.length; }
+      s.pending += d;
+      if (!s.flushTimer) {
+        s.flushTimer = setTimeout(() => this.flush(s), 6);
+      }
+    });
+    p.onExit(e => {
+      if (this.sessions.get(id) !== s) { return; }
+      this.sessions.delete(id);
+      if (e.exitCode !== 0 && Date.now() - s.started < 2000) {
+        void vscode.window.showWarningMessage(`GroupTerm: "${this.layout.terms[id]?.name ?? profile.name}" exited with code ${e.exitCode}.`);
+      }
+      this.removeTerm(id);
+    });
+    return true;
+  }
+
+  newTerminal(opts: {
+    groupId?: string; profile?: ResolvedProfile; cwd?: string; name?: string; exactName?: boolean;
+    icon?: string; color?: string; command?: string; reveal?: boolean; splitId?: string;
+  } = {}): string | undefined {
+    const profile = opts.profile ?? defaultProfile();
+    if (!profile) { void vscode.window.showErrorMessage('GroupTerm: no shell profile found.'); return undefined; }
+    let group = opts.groupId ? this.group(opts.groupId) : undefined;
+    if (!group && this.layout.activeId) { group = this.groupOf(this.layout.activeId); }
+    if (!group) { group = this.layout.groups[0] ?? this.addGroup('Terminals'); }
+    const root = this.rootOfGroup(group);
+    if (root) { root.collapsed = false; }
+    const id = uid('t');
+    const cwd = opts.cwd && fs.existsSync(opts.cwd) ? opts.cwd : defaultCwd();
+    const used = new Set(Object.values(this.layout.terms).map(t => t.name));
+    const base = opts.name ?? (path.basename(cwd) || profile.name);
+    let name = base;
+    if (!opts.exactName) { for (let i = 2; used.has(name); i++) { name = `${base} ${i}`; } }
+    const meta: TermMeta = {
+      id, name, icon: opts.icon ?? profile.icon ?? 'terminal', color: opts.color ?? profile.color, cwd, profile: profile.name,
+      command: opts.command,
+      splitId: opts.splitId,
+    };
+    if (!this.spawn(id, profile, cwd, opts.command)) { return undefined; }
+    this.layout.terms[id] = meta;
+    group.termIds.push(id);
+    group.collapsed = false;
+    this.layout.activeId = id;
+    if (this.lastHost) { this.lastHost.activeId = id; }
+    this.pushState();
+    if (opts.reveal !== false) { void this.reveal(); }
+    return id;
+  }
+
+  /** Split a terminal: the terminal's row becomes a split node holding it and a new terminal beside it. */
+  private splitTerminal(termId: string): void {
+    const t = this.layout.terms[termId];
+    const g = this.groupOf(termId);
+    if (!t || !g) { return; }
+    let sid = t.splitId;
+    if (!sid || !this.layout.splits[sid]) {
+      sid = uid('s');
+      this.layout.splits[sid] = { id: sid, name: t.name, collapsed: false };
+      t.splitId = sid;
+    }
+    this.layout.splits[sid].collapsed = false;
+    const profile = (t.profile && getProfiles()[t.profile]) || defaultProfile();
+    this.newTerminal({ groupId: g.id, profile, cwd: t.cwd, color: t.color, splitId: sid });
+  }
+
+  private splitArg(arg: unknown): Split | undefined {
+    const sid = (arg as { splitId?: string } | undefined)?.splitId
+      ?? (this.layout.activeId ? this.layout.terms[this.layout.activeId]?.splitId : undefined);
+    return sid ? this.layout.splits[sid] : undefined;
+  }
+
+  private splitMembers(sid: string): string[] {
+    return this.layout.groups.flatMap(g => g.termIds).filter(id => this.layout.terms[id]?.splitId === sid);
+  }
+
+  // ---- presets -------------------------------------------------------------------
+  private presets(): Preset[] {
+    const raw = vscode.workspace.getConfiguration('groupterm').get<Preset[]>('presets') ?? [];
+    return Array.isArray(raw) ? raw.filter(p => p && typeof p.name === 'string' && Array.isArray(p.groups)) : [];
+  }
+
+  private async writePresets(list: Preset[]): Promise<void> {
+    await vscode.workspace.getConfiguration('groupterm').update('presets', list, vscode.ConfigurationTarget.Global);
+  }
+
+  snapshotGroup(g: Group): PresetGroup {
+    return {
+      name: g.name,
+      terminals: g.termIds.map(id => this.layout.terms[id]).filter(Boolean).map(t => {
+        const pt: PresetTerminal = { name: t.name, cwd: t.cwd, icon: t.icon };
+        if (t.color) { pt.color = t.color; }
+        if (t.profile) { pt.profile = t.profile; }
+        if (t.command) { pt.command = t.command; }
+        if (t.splitId && this.layout.splits[t.splitId]) { pt.split = t.splitId; pt.splitName = this.layout.splits[t.splitId].name; }
+        return pt;
+      }),
+    };
+  }
+
+  private async savePreset(root: Root): Promise<void> {
+    const groups = this.groupsOf(root).filter(g => g.termIds.length);
+    if (!groups.length) {
+      void vscode.window.showWarningMessage(`GroupTerm: nothing to save, "${root.name}" has no terminals.`);
+      return;
+    }
+    const name = await vscode.window.showInputBox({ prompt: 'Preset name (saves every group in this layout)', value: root.preset ?? root.name });
+    if (!name) { return; }
+    const list = this.presets();
+    const existing = list.findIndex(p => p.name === name);
+    if (existing >= 0) {
+      const ok = await vscode.window.showWarningMessage(`Preset "${name}" already exists. Replace it?`, { modal: true }, 'Replace');
+      if (!ok) { return; }
+    }
+    const preset: Preset = { name, groups: groups.map(g => this.snapshotGroup(g)) };
+    if (existing >= 0) { list[existing] = preset; } else { list.push(preset); }
+    await this.writePresets(list);
+    root.preset = name;
+    root.name = name;
+    this.pushState();
+    const count = preset.groups.reduce((n, g) => n + g.terminals.length, 0);
+    void vscode.window.showInformationMessage(
+      `GroupTerm: saved preset "${name}" (${preset.groups.length} group${preset.groups.length === 1 ? '' : 's'}, ${count} terminal${count === 1 ? '' : 's'}).`);
+  }
+
+  loadPreset(preset: Preset): void {
+    const profiles = getProfiles();
+    let firstId: string | undefined;
+    const root = this.addRoot(preset.name);
+    root.preset = preset.name;
+    for (const pg of preset.groups) {
+      const g = this.addGroup(pg.name || preset.name, root.id);
+      const splitIds = new Map<string, string>();
+      for (const t of pg.terminals) {
+        let splitId: string | undefined;
+        if (t.split) {
+          splitId = splitIds.get(t.split);
+          if (!splitId) {
+            splitId = uid('s');
+            splitIds.set(t.split, splitId);
+            this.layout.splits[splitId] = { id: splitId, name: t.splitName ?? t.name, collapsed: false };
+          }
+        }
+        const profile = (t.profile && profiles[t.profile]) || defaultProfile();
+        if (t.cwd && !fs.existsSync(t.cwd)) {
+          void vscode.window.showWarningMessage(`GroupTerm: "${t.name}" path no longer exists (${t.cwd}); opened in the default folder.`);
+        }
+        this.newTerminal({
+          groupId: g.id, profile, cwd: t.cwd, name: t.name, exactName: true,
+          icon: t.icon, color: t.color, command: t.command, reveal: false, splitId,
+        });
+        firstId ??= this.layout.activeId;
+      }
+    }
+    if (firstId) {
+      this.layout.activeId = firstId;
+      if (this.lastHost) { this.lastHost.activeId = firstId; }
+    }
+    this.pushState();
+    void this.reveal();
+  }
+
+  private async pickPreset(): Promise<void> {
+    type Item = vscode.QuickPickItem & { preset?: Preset; action?: 'save' | 'edit' };
+    const del: vscode.QuickInputButton = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete preset' };
+    const qp = vscode.window.createQuickPick<Item>();
+    const build = () => {
+      const items: Item[] = this.presets().map(p => {
+        const terms = p.groups.flatMap(g => g.terminals);
+        return {
+          label: `$(layers) ${p.name}`,
+          description: `${terms.length} terminal${terms.length === 1 ? '' : 's'}${p.groups.length > 1 ? ` in ${p.groups.length} groups` : ''}`,
+          detail: terms.map(t => t.name).join(' · '),
+          preset: p,
+          buttons: [del],
+        };
+      });
+      items.push(
+        { label: '', kind: vscode.QuickPickItemKind.Separator },
+        { label: '$(save) Save current layout as preset...', action: 'save' },
+        { label: '$(json) Edit presets in settings.json', action: 'edit' },
+      );
+      qp.items = items;
+    };
+    qp.placeholder = 'Open a saved layout';
+    qp.matchOnDetail = true;
+    build();
+    qp.onDidTriggerItemButton(async e => {
+      const p = e.item.preset;
+      if (!p) { return; }
+      await this.writePresets(this.presets().filter(x => x.name !== p.name));
+      build();
+    });
+    qp.onDidAccept(() => {
+      const item = qp.selectedItems[0];
+      qp.hide();
+      if (!item) { return; }
+      if (item.preset) { this.loadPreset(item.preset); }
+      else if (item.action === 'save') { void vscode.commands.executeCommand('groupterm.saveLayoutPreset'); }
+      else if (item.action === 'edit') { void vscode.commands.executeCommand('workbench.action.openSettingsJson', { revealSetting: { key: 'groupterm.presets' } }); }
+    });
+    qp.onDidHide(() => qp.dispose());
+    qp.show();
+  }
+
+  private async reveal(): Promise<void> {
+    const host = this.lastHost && !this.isParked(this.lastHost) ? this.lastHost : this.editorHosts()[0];
+    if (!host) { await vscode.commands.executeCommand('groupterm.view.focus'); return; }
+    if (host.panel) { host.panel.reveal(undefined, false); }
+    else if (host.view) { host.view.show(true); }
+    this.post({ type: 'focus', id: host.activeId }, host);
+  }
+
+  /** Make sure every group belongs to an existing root (also migrates layouts saved before roots existed). */
+  private normalize(): void {
+    const l = this.layout;
+    if (!Array.isArray(l.roots)) { l.roots = []; }
+    if (!l.splits || typeof l.splits !== 'object') { l.splits = {}; }
+    const ids = new Set(l.roots.map(r => r.id));
+    for (const g of l.groups) {
+      if (!g.rootId || !ids.has(g.rootId)) {
+        const root = l.roots[0] ?? this.addRoot(vscode.workspace.name ?? 'Terminals');
+        ids.add(root.id);
+        g.rootId = root.id;
+      }
+    }
+  }
+
+  private addRoot(name: string): Root {
+    const r: Root = { id: uid('r'), name, collapsed: false };
+    this.layout.roots.push(r);
+    return r;
+  }
+
+  private root(id: string | undefined): Root | undefined {
+    return this.layout.roots.find(r => r.id === id);
+  }
+
+  private rootOfGroup(g: Group): Root | undefined {
+    return this.root(g.rootId);
+  }
+
+  private groupsOf(root: Root): Group[] {
+    return this.layout.groups.filter(g => g.rootId === root.id);
+  }
+
+  private addGroup(name: string, rootId?: string): Group {
+    let root = this.root(rootId);
+    if (!root && this.layout.activeId) { const ag = this.groupOf(this.layout.activeId); root = ag && this.rootOfGroup(ag); }
+    root ??= this.layout.roots[0] ?? this.addRoot(vscode.workspace.name ?? 'Terminals');
+    const g: Group = { id: uid('g'), name, collapsed: false, termIds: [], rootId: root.id };
+    // Insert after the root's last group so the flat array stays ordered by root.
+    const siblings = this.groupsOf(root);
+    const last = siblings[siblings.length - 1];
+    const at = last ? this.layout.groups.indexOf(last) + 1 : this.layout.groups.length;
+    this.layout.groups.splice(at, 0, g);
+    root.collapsed = false;
+    return g;
+  }
+
+  private group(id: string | undefined): Group | undefined {
+    return this.layout.groups.find(g => g.id === id);
+  }
+
+  private groupOf(termId: string): Group | undefined {
+    return this.layout.groups.find(g => g.termIds.includes(termId));
+  }
+
+  private select(host: Host, id: string): void {
+    if (!this.layout.terms[id]) { return; }
+    host.activeId = id;
+    this.layout.activeId = id;
+    this.lastHost = host;
+    const a = this.layout.terms[id].agent;
+    if (a?.state === 'done') { a.state = 'idle'; }
+    this.pushState();
+  }
+
+  // ---- agent hooks (Claude Code / Codex) ---------------------------------------
+  private startPipe(): void {
+    const server = net.createServer(sock => {
+      let buf = '';
+      sock.setEncoding('utf8');
+      sock.on('data', d => { buf += d; if (buf.length > 65536) { sock.destroy(); } });
+      sock.on('end', () => {
+        for (const line of buf.split('\n')) {
+          if (!line.trim()) { continue; }
+          try { this.onAgentEvent(JSON.parse(line)); } catch { /* malformed */ }
+        }
+      });
+      sock.on('error', () => { /* client went away */ });
+    });
+    server.on('error', e => console.error('GroupTerm hook pipe:', e));
+    server.listen(this.pipePath);
+    this.pipeServer = server;
+  }
+
+  /** Is this terminal on screen in some GroupTerm view right now? */
+  private isShown(id: string): boolean {
+    return [...this.hosts].some(h => h.activeId === id && (h.view?.visible || h.panel?.visible) && !this.isParked(h));
+  }
+
+  private onAgentEvent(m: { termId?: string; agent?: string; event?: string; kind?: string; name?: string }): void {
+    const t = m.termId ? this.layout.terms[m.termId] : undefined;
+    if (!t) { return; }
+    if (m.event === 'rename') {
+      const name = String(m.name ?? '').trim().slice(0, 60);
+      if (!name || t.userNamed || t.name === name) { return; }
+      t.name = name;
+      this.pushState();
+      return;
+    }
+    let state: AgentState | undefined | null;
+    switch (m.event) {
+      case 'SessionStart': state = t.agent?.state ?? 'idle'; break;
+      case 'UserPromptSubmit': state = 'busy'; break;
+      case 'PermissionRequest': state = 'waiting'; break;
+      case 'Notification':
+        if (m.kind === 'permission_prompt' || m.kind === 'elicitation_dialog') { state = 'waiting'; }
+        break;
+      case 'Stop': state = this.isShown(t.id) ? 'idle' : 'done'; break;
+      case 'Interrupt': state = 'idle'; break;
+      case 'SessionEnd': state = null; break;
+    }
+    if (state === undefined) { return; }
+    if (state === null) {
+      if (!t.agent) { return; }
+      delete t.agent;
+    } else {
+      if (t.agent?.state === state) { return; }
+      t.agent = { name: m.agent ?? t.agent?.name ?? 'agent', state };
+    }
+    this.pushState();
+  }
+
+  private removeTerm(id: string): void {
+    const g = this.groupOf(id);
+    let next: string | undefined;
+    if (g) {
+      const idx = g.termIds.indexOf(id);
+      g.termIds.splice(idx, 1);
+      next = g.termIds[Math.min(idx, g.termIds.length - 1)];
+    }
+    delete this.layout.terms[id];
+    const fallback = next ?? this.layout.groups.flatMap(x => x.termIds)[0];
+    if (this.layout.activeId === id) { this.layout.activeId = fallback; }
+    for (const h of this.hosts) { if (h.activeId === id) { h.activeId = fallback; } }
+    this.pushState();
+  }
+
+  /**
+   * Move a terminal. With joinId it splits with that terminal (or joins its split);
+   * otherwise it is placed before beforeId and belongs to a split only if dropped between two of its panes.
+   */
+  private move(id: string, groupId: string, beforeId?: string, joinId?: string): void {
+    const { terms, splits } = this.layout;
+    const to = this.group(groupId);
+    const from = this.groupOf(id);
+    const t = terms[id];
+    if (!to || !from || !t || id === beforeId || id === joinId) { return; }
+    from.termIds.splice(from.termIds.indexOf(id), 1);
+    const target = joinId ? terms[joinId] : undefined;
+    const targetGroup = joinId ? this.groupOf(joinId) : undefined;
+    if (target && targetGroup) {
+      if (!target.splitId || !splits[target.splitId]) {
+        const sid = uid('s');
+        splits[sid] = { id: sid, name: target.name, collapsed: false };
+        target.splitId = sid;
+      }
+      t.splitId = target.splitId;
+      targetGroup.termIds.splice(targetGroup.termIds.indexOf(joinId!) + 1, 0, id);
+    } else {
+      const at = beforeId ? to.termIds.indexOf(beforeId) : -1;
+      const idx = at >= 0 ? at : to.termIds.length;
+      const prev = terms[to.termIds[idx - 1]];
+      const next = at >= 0 ? terms[beforeId!] : undefined;
+      t.splitId = prev?.splitId && prev.splitId === next?.splitId ? prev.splitId : undefined;
+      to.termIds.splice(idx, 0, id);
+    }
+    this.pushState();
+  }
+
+  /** Move a whole split (all its panes) before beforeId, or to the end of the group. */
+  private moveSplit(sid: string, groupId: string, beforeId?: string): void {
+    const to = this.group(groupId);
+    if (!to || !this.layout.splits[sid]) { return; }
+    const ids = this.splitMembers(sid);
+    if (beforeId && ids.includes(beforeId)) { return; }
+    for (const g of this.layout.groups) { g.termIds = g.termIds.filter(x => !ids.includes(x)); }
+    let idx = beforeId ? to.termIds.indexOf(beforeId) : -1;
+    if (idx < 0) { idx = to.termIds.length; }
+    // Never land inside another split: back up to the start of that split.
+    const other = this.layout.terms[to.termIds[idx]]?.splitId;
+    if (other) { while (idx > 0 && this.layout.terms[to.termIds[idx - 1]]?.splitId === other) { idx--; } }
+    to.termIds.splice(idx, 0, ...ids);
+    this.pushState();
+  }
+
+  private moveGroup(groupId: string, rootId: string, beforeGroupId?: string): void {
+    const gs = this.layout.groups;
+    const i = gs.findIndex(g => g.id === groupId);
+    const root = this.root(rootId);
+    if (i < 0 || !root || groupId === beforeGroupId) { return; }
+    const [g] = gs.splice(i, 1);
+    g.rootId = root.id;
+    let at = beforeGroupId ? gs.findIndex(x => x.id === beforeGroupId) : -1;
+    if (at < 0) {
+      const siblings = gs.filter(x => x.rootId === root.id);
+      at = siblings.length ? gs.indexOf(siblings[siblings.length - 1]) + 1 : gs.length;
+    }
+    gs.splice(at, 0, g);
+    root.collapsed = false;
+    this.pushState();
+  }
+
+  private moveRoot(rootId: string, beforeRootId?: string): void {
+    const rs = this.layout.roots;
+    const i = rs.findIndex(r => r.id === rootId);
+    if (i < 0 || rootId === beforeRootId) { return; }
+    const [r] = rs.splice(i, 1);
+    const at = beforeRootId ? rs.findIndex(x => x.id === beforeRootId) : -1;
+    if (at >= 0) { rs.splice(at, 0, r); } else { rs.push(r); }
+    this.pushState();
+  }
+
+  // ---- commands ------------------------------------------------------------------
+  /** Commands may be called from the palette (no arg), the webview context menu ({termId}) or our own buttons. */
+  private termArg(arg: unknown): string | undefined {
+    const id = (arg as { termId?: string } | undefined)?.termId ?? this.layout.activeId;
+    return id && this.layout.terms[id] ? id : undefined;
+  }
+
+  private rootArg(arg: unknown): Root | undefined {
+    const rid = (arg as { rootId?: string } | undefined)?.rootId;
+    const fromActive = this.layout.activeId ? this.groupOf(this.layout.activeId) : undefined;
+    return this.root(rid) ?? (fromActive && this.rootOfGroup(fromActive)) ?? this.layout.roots[0];
+  }
+
+  private groupArg(arg: unknown): Group | undefined {
+    const gid = (arg as { groupId?: string } | undefined)?.groupId;
+    return this.group(gid) ?? (this.layout.activeId ? this.groupOf(this.layout.activeId) : undefined);
+  }
+
+  registerCommands(): void {
+    const reg = (name: string, fn: (arg?: unknown) => unknown) =>
+      this.disposables.push(vscode.commands.registerCommand(`groupterm.${name}`, fn));
+
+    reg('newTerminal', () => this.newTerminal());
+    reg('openInEditor', () => { this.openEditor(); });
+    reg('openInNewWindow', async () => {
+      const panel = this.openEditor();
+      panel.reveal(undefined, false);
+      // Let the tab become the active editor, then pop it out into its own floating window.
+      await new Promise(r => setTimeout(r, 150));
+      await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+    });
+    reg('moveToPanel', () => this.moveToPanel());
+    reg('split', arg => {
+      const id = this.termArg(arg);
+      if (id) { this.splitTerminal(id); } else { this.newTerminal(); }
+    });
+    reg('unsplit', arg => {
+      const sp = this.splitArg(arg); if (!sp) { return; }
+      for (const id of this.splitMembers(sp.id)) { delete this.layout.terms[id].splitId; }
+      delete this.layout.splits[sp.id];
+      this.pushState();
+    });
+    reg('renameSplit', async arg => {
+      const sp = this.splitArg(arg); if (!sp) { return; }
+      const name = await vscode.window.showInputBox({ prompt: 'Split name', value: sp.name });
+      if (name && this.layout.splits[sp.id]) { sp.name = name; this.pushState(); }
+    });
+    reg('killSplit', async arg => {
+      const sp = this.splitArg(arg); if (!sp) { return; }
+      for (const id of this.splitMembers(sp.id)) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+    });
+    reg('showEditor', () => { this.editorHosts()[0]?.panel?.reveal(undefined, false); });
+    reg('openPreset', () => this.pickPreset());
+    reg('saveLayoutPreset', arg => {
+      const r = this.rootArg(arg);
+      if (!r) { void vscode.window.showWarningMessage('GroupTerm: no layout to save.'); return; }
+      return this.savePreset(r);
+    });
+    reg('newLayout', async () => {
+      const name = await vscode.window.showInputBox({ prompt: 'Layout name', value: `Layout ${this.layout.roots.length + 1}` });
+      if (!name) { return; }
+      const r = this.addRoot(name);
+      this.addGroup('Terminals', r.id);
+      this.pushState();
+    });
+    reg('renameLayout', async arg => {
+      const r = this.rootArg(arg); if (!r) { return; }
+      const name = await vscode.window.showInputBox({ prompt: 'Layout name', value: r.name });
+      if (name) { r.name = name; this.pushState(); }
+    });
+    reg('closeLayout', async arg => {
+      const r = this.rootArg(arg); if (!r) { return; }
+      const groups = this.groupsOf(r);
+      const ids = groups.flatMap(g => g.termIds);
+      if (ids.length) {
+        const ok = await vscode.window.showWarningMessage(
+          `Close layout "${r.name}"? Its ${ids.length} terminal(s) will be killed.`,
+          { modal: true, detail: r.preset ? `The saved preset "${r.preset}" is kept.` : 'This layout has not been saved as a preset.' },
+          'Close Layout');
+        if (!ok) { return; }
+      }
+      for (const id of ids) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+      this.layout.groups = this.layout.groups.filter(g => g.rootId !== r.id);
+      this.layout.roots = this.layout.roots.filter(x => x !== r);
+      this.pushState();
+    });
+    reg('openInGroupTerm', async (arg?: unknown) => {
+      // Explorer passes the clicked Uri; from the palette fall back to the active editor's file.
+      const uri = arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document.uri;
+      if (!uri || uri.scheme !== 'file') { void vscode.window.showWarningMessage('GroupTerm: select a file or folder on disk.'); return; }
+      let dir = uri.fsPath;
+      try {
+        const stat = await vscode.workspace.fs.stat(uri);
+        if (!(stat.type & vscode.FileType.Directory)) { dir = path.dirname(dir); }
+      } catch { dir = path.dirname(dir); }
+      this.newTerminal({ cwd: dir, name: path.basename(dir) || dir });
+    });
+    reg('newTerminalInGroup', arg => this.newTerminal({ groupId: this.groupArg(arg)?.id }));
+    reg('newTerminalWithProfile', async () => {
+      const profiles = getProfiles();
+      const pick = await vscode.window.showQuickPick(
+        Object.values(profiles).map(p => ({ label: `$(${p.icon ?? 'terminal'}) ${p.name}`, description: p.path, profile: p })),
+        { placeHolder: 'Select a terminal profile' });
+      if (pick) { this.newTerminal({ profile: pick.profile }); }
+    });
+    reg('newGroup', async arg => {
+      const root = this.rootArg(arg);
+      const name = await vscode.window.showInputBox({ prompt: root ? `New group in "${root.name}"` : 'Group name', value: `Group ${this.layout.groups.length + 1}` });
+      if (!name) { return; }
+      const g = this.addGroup(name, root?.id);
+      this.pushState();
+      const create = await vscode.window.showInformationMessage(`Group "${name}" created.`, 'Add Terminal');
+      if (create) { this.newTerminal({ groupId: g.id }); }
+    });
+    reg('rename', async arg => {
+      const id = this.termArg(arg); if (!id) { return; }
+      const t = this.layout.terms[id];
+      const name = await vscode.window.showInputBox({
+        prompt: 'Terminal name (leave empty to go back to the folder name and let Claude/Codex name it)', value: t.name,
+      });
+      if (name === undefined || !this.layout.terms[id]) { return; }
+      if (name.trim()) { t.name = name.trim(); t.userNamed = true; }
+      else { t.name = path.basename(t.cwd) || t.profile || t.name; t.userNamed = false; }
+      this.pushState();
+    });
+    reg('changeColor', async arg => {
+      const id = this.termArg(arg); if (!id) { return; }
+      const items = [...COLORS.map(c => ({ label: c.label, id: c.id })), { label: 'Custom hex colour...', id: '#' }];
+      const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Terminal colour (used for its border)' });
+      if (!pick || !this.layout.terms[id]) { return; }
+      let color = pick.id;
+      if (color === '#') {
+        color = await vscode.window.showInputBox({
+          prompt: 'Hex colour, e.g. #ff8800',
+          value: this.layout.terms[id].color?.startsWith('#') ? this.layout.terms[id].color : '#',
+          validateInput: v => /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? undefined : 'Use #rgb or #rrggbb',
+        });
+        if (!color) { return; }
+      }
+      this.layout.terms[id].color = color;
+      this.pushState();
+    });
+    reg('changeIcon', async arg => {
+      const id = this.termArg(arg); if (!id) { return; }
+      if (!this.codicons) {
+        const file = vscode.Uri.joinPath(this.ctx.extensionUri, 'dist', 'codicons.json');
+        this.codicons = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(file)).toString('utf8')) as string[];
+      }
+      const current = this.layout.terms[id]?.icon;
+      const items = this.codicons.map(n => ({ label: `$(${n}) ${n}`, icon: n, picked: n === current }));
+      const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Terminal icon', matchOnDescription: true });
+      if (pick && this.layout.terms[id]) { this.layout.terms[id].icon = pick.icon; this.pushState(); }
+    });
+    reg('moveToGroup', async arg => {
+      const id = this.termArg(arg); if (!id) { return; }
+      const current = this.groupOf(id);
+      const items: (vscode.QuickPickItem & { gid?: string })[] = [
+        ...this.layout.groups.filter(g => g !== current).map(g => ({ label: `$(folder) ${g.name}`, description: this.rootOfGroup(g)?.name, gid: g.id })),
+        { label: '$(new-folder) New group...' },
+      ];
+      const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Move terminal to group' });
+      if (!pick) { return; }
+      let gid = pick.gid;
+      if (!gid) {
+        const name = await vscode.window.showInputBox({ prompt: 'Group name', value: `Group ${this.layout.groups.length + 1}` });
+        if (!name) { return; }
+        gid = this.addGroup(name, current?.rootId).id;
+      }
+      this.move(id, gid);
+    });
+    reg('kill', arg => {
+      const id = this.termArg(arg); if (!id) { return; }
+      const s = this.sessions.get(id);
+      if (s) { try { s.pty.kill(); } catch { /* already gone */ } this.sessions.delete(id); }
+      this.removeTerm(id);
+    });
+    reg('clear', arg => {
+      const id = this.termArg(arg);
+      if (id) { this.post({ type: 'clear', id }); }
+    });
+    reg('renameGroup', async arg => {
+      const g = this.groupArg(arg); if (!g) { return; }
+      const name = await vscode.window.showInputBox({ prompt: 'Group name', value: g.name });
+      if (name) { g.name = name; this.pushState(); }
+    });
+    reg('deleteGroup', async arg => {
+      const g = this.groupArg(arg); if (!g) { return; }
+      if (g.termIds.length) {
+        const others = this.layout.groups.filter(x => x !== g)
+          .sort((a, b) => Number(b.rootId === g.rootId) - Number(a.rootId === g.rootId));
+        const choices = others.length ? [`Move Terminals to "${others[0].name}"`, 'Kill Terminals'] : ['Kill Terminals'];
+        const answer = await vscode.window.showWarningMessage(
+          `Group "${g.name}" has ${g.termIds.length} terminal(s).`, { modal: true }, ...choices);
+        if (!answer) { return; }
+        if (answer === 'Kill Terminals') {
+          for (const id of [...g.termIds]) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+        } else {
+          others[0].termIds.push(...g.termIds);
+          g.termIds = [];
+        }
+      }
+      this.layout.groups = this.layout.groups.filter(x => x !== g);
+      this.pushState();
+    });
+    reg('killAll', async () => {
+      const ok = await vscode.window.showWarningMessage('Kill all GroupTerm terminals?', { modal: true }, 'Kill All');
+      if (!ok) { return; }
+      for (const id of Object.keys(this.layout.terms)) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+    });
+  }
+
+  /** Snapshot for smoke tests. */
+  debugInfo() {
+    return {
+      hosts: [...this.hosts].map(h => ({ kind: h.kind, ready: h.ready, activeId: h.activeId })),
+      layout: this.layout,
+      sessions: [...this.sessions.values()].map(s => ({ id: s.id, cols: s.cols, rows: s.rows, replay: s.replay.join('').slice(-400) })),
+    };
+  }
+
+  dispose(): void {
+    for (const s of this.sessions.values()) { try { s.pty.kill(); } catch { /* ignore */ } }
+    this.sessions.clear();
+    if (this.saveTimer) { clearTimeout(this.saveTimer); }
+    void this.ctx.workspaceState.update(LAYOUT_KEY, this.layout);
+    this.pipeServer?.close();
+    for (const d of this.disposables) { d.dispose(); }
+  }
+}
+
+export function activate(ctx: vscode.ExtensionContext) {
+  const mgr = new Manager(ctx);
+  ctx.subscriptions.push(mgr);
+  mgr.registerCommands();
+  ctx.subscriptions.push(vscode.window.registerWebviewViewProvider('groupterm.view', mgr, {
+    webviewOptions: { retainContextWhenHidden: true },
+  }));
+  ctx.subscriptions.push(vscode.window.registerWebviewPanelSerializer('groupterm.editor', {
+    deserializeWebviewPanel: async (panel: vscode.WebviewPanel) => { mgr.openEditor(panel); },
+  }));
+  installHookScript(ctx);
+  try {
+    loadPty();
+    mgr.restore();
+  } catch (e) {
+    void vscode.window.showErrorMessage((e as Error).message);
+  }
+  return { manager: mgr, debugInfo: () => mgr.debugInfo(), loadPreset: (p: Preset) => mgr.loadPreset(p), snapshotGroup: (g: Group) => mgr.snapshotGroup(g) };
+}
+
+/** Keep ~/.groupterm/hook.js (referenced by the Claude Code / Codex hook config) in step with this build. */
+function installHookScript(ctx: vscode.ExtensionContext): void {
+  try {
+    const src = path.join(ctx.extensionPath, 'dist', 'hook.js');
+    const dir = path.join(os.homedir(), '.groupterm');
+    const dst = path.join(dir, 'hook.js');
+    const body = fs.readFileSync(src);
+    if (fs.existsSync(dst) && fs.readFileSync(dst).equals(body)) { return; }
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(dst, body);
+  } catch (e) {
+    console.error('GroupTerm: could not install hook script', e);
+  }
+}
+
+export function deactivate(): void { /* Manager is disposed through ctx.subscriptions */ }

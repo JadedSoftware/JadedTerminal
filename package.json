@@ -1,0 +1,512 @@
+{
+  "name": "groupterm",
+  "displayName": "GroupTerm",
+  "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
+  "version": "0.1.0",
+  "publisher": "jadedsoftware",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:groupterm.editor"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "groupterm",
+          "title": "GroupTerm",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "groupterm": [
+        {
+          "type": "webview",
+          "id": "groupterm.view",
+          "name": "GroupTerm"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "groupterm.newTerminal",
+        "title": "New Terminal",
+        "category": "GroupTerm",
+        "icon": "$(add)"
+      },
+      {
+        "command": "groupterm.openInGroupTerm",
+        "title": "Open in GroupTerm",
+        "category": "GroupTerm",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "groupterm.newTerminalWithProfile",
+        "title": "New Terminal With Profile...",
+        "category": "GroupTerm",
+        "icon": "$(chevron-down)"
+      },
+      {
+        "command": "groupterm.newGroup",
+        "title": "New Group",
+        "category": "GroupTerm",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "groupterm.newTerminalInGroup",
+        "title": "New Terminal in Group",
+        "category": "GroupTerm",
+        "icon": "$(add)"
+      },
+      {
+        "command": "groupterm.rename",
+        "title": "Rename Terminal...",
+        "category": "GroupTerm",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "groupterm.changeColor",
+        "title": "Change Terminal Color...",
+        "category": "GroupTerm",
+        "icon": "$(symbol-color)"
+      },
+      {
+        "command": "groupterm.changeIcon",
+        "title": "Change Terminal Icon...",
+        "category": "GroupTerm",
+        "icon": "$(smiley)"
+      },
+      {
+        "command": "groupterm.moveToGroup",
+        "title": "Move Terminal to Group...",
+        "category": "GroupTerm"
+      },
+      {
+        "command": "groupterm.kill",
+        "title": "Kill Terminal",
+        "category": "GroupTerm",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "groupterm.clear",
+        "title": "Clear Terminal",
+        "category": "GroupTerm",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "groupterm.renameGroup",
+        "title": "Rename Group...",
+        "category": "GroupTerm",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "groupterm.deleteGroup",
+        "title": "Delete Group",
+        "category": "GroupTerm",
+        "icon": "$(close)"
+      },
+      {
+        "command": "groupterm.killAll",
+        "title": "Kill All Terminals",
+        "category": "GroupTerm"
+      },
+      {
+        "command": "groupterm.openPreset",
+        "title": "Open Preset...",
+        "category": "GroupTerm",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "groupterm.openInEditor",
+        "title": "Open GroupTerm in Editor",
+        "category": "GroupTerm",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "groupterm.saveLayoutPreset",
+        "title": "Save Layout as Preset...",
+        "category": "GroupTerm",
+        "icon": "$(save)"
+      },
+      {
+        "command": "groupterm.newLayout",
+        "title": "New Layout",
+        "category": "GroupTerm",
+        "icon": "$(layers-dot)"
+      },
+      {
+        "command": "groupterm.renameLayout",
+        "title": "Rename Layout...",
+        "category": "GroupTerm",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "groupterm.closeLayout",
+        "title": "Close Layout",
+        "category": "GroupTerm",
+        "icon": "$(close)"
+      },
+      {
+        "command": "groupterm.openInNewWindow",
+        "title": "Open GroupTerm in New Window",
+        "category": "GroupTerm",
+        "icon": "$(window)"
+      },
+      {
+        "command": "groupterm.moveToPanel",
+        "title": "Move GroupTerm Back to Panel",
+        "category": "GroupTerm",
+        "icon": "$(layout-panel)"
+      },
+      {
+        "command": "groupterm.showEditor",
+        "title": "Show GroupTerm Editor Tab",
+        "category": "GroupTerm"
+      },
+      {
+        "command": "groupterm.split",
+        "title": "Split Terminal",
+        "category": "GroupTerm",
+        "icon": "$(split-horizontal)"
+      },
+      {
+        "command": "groupterm.unsplit",
+        "title": "Unsplit",
+        "category": "GroupTerm",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "groupterm.renameSplit",
+        "title": "Rename Split...",
+        "category": "GroupTerm",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "groupterm.killSplit",
+        "title": "Kill All Terminals in Split",
+        "category": "GroupTerm",
+        "icon": "$(trash)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "groupterm.openInGroupTerm",
+          "when": "resourceScheme == file",
+          "group": "navigation@31"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "groupterm.openInGroupTerm",
+          "when": "resourceScheme == file",
+          "group": "1_open@9"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "groupterm.newTerminal",
+          "when": "view == groupterm.view",
+          "group": "navigation@1"
+        },
+        {
+          "command": "groupterm.newTerminalWithProfile",
+          "when": "view == groupterm.view",
+          "group": "navigation@2"
+        },
+        {
+          "command": "groupterm.newGroup",
+          "when": "view == groupterm.view",
+          "group": "navigation@3"
+        },
+        {
+          "command": "groupterm.openPreset",
+          "when": "view == groupterm.view",
+          "group": "navigation@4"
+        },
+        {
+          "command": "groupterm.openInEditor",
+          "when": "view == groupterm.view",
+          "group": "navigation@5"
+        },
+        {
+          "command": "groupterm.killAll",
+          "when": "view == groupterm.view",
+          "group": "zz"
+        },
+        {
+          "command": "groupterm.newLayout",
+          "when": "view == groupterm.view",
+          "group": "zz@0"
+        },
+        {
+          "command": "groupterm.saveLayoutPreset",
+          "when": "view == groupterm.view",
+          "group": "zz@1"
+        },
+        {
+          "command": "groupterm.openInNewWindow",
+          "when": "view == groupterm.view",
+          "group": "navigation@6"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "groupterm.rename",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "groupterm.changeIcon",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "groupterm.changeColor",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "group": "1_edit@3"
+        },
+        {
+          "command": "groupterm.moveToGroup",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "group": "2_move@1"
+        },
+        {
+          "command": "groupterm.clear",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "group": "3_term@1"
+        },
+        {
+          "command": "groupterm.kill",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "group": "3_term@2"
+        },
+        {
+          "command": "groupterm.newTerminalInGroup",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'group'",
+          "group": "1_new@1"
+        },
+        {
+          "command": "groupterm.renameGroup",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'group'",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "groupterm.deleteGroup",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'group'",
+          "group": "2_edit@2"
+        },
+        {
+          "command": "groupterm.newTerminal",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "group": "1_new@1"
+        },
+        {
+          "command": "groupterm.newGroup",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "group": "1_new@2"
+        },
+        {
+          "command": "groupterm.openPreset",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "group": "1_new@3"
+        },
+        {
+          "command": "groupterm.saveLayoutPreset",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "group": "1_save@1"
+        },
+        {
+          "command": "groupterm.newGroup",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "group": "2_new@1"
+        },
+        {
+          "command": "groupterm.renameLayout",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "group": "3_edit@1"
+        },
+        {
+          "command": "groupterm.closeLayout",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "group": "3_edit@2"
+        },
+        {
+          "command": "groupterm.newLayout",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "group": "1_new@4"
+        },
+        {
+          "command": "groupterm.split",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "group": "3_term@0"
+        },
+        {
+          "command": "groupterm.split",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "group": "1_split@1"
+        },
+        {
+          "command": "groupterm.renameSplit",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "groupterm.unsplit",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "group": "2_edit@2"
+        },
+        {
+          "command": "groupterm.killSplit",
+          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "group": "3_kill@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "groupterm.newTerminalInGroup",
+          "when": "false"
+        },
+        {
+          "command": "groupterm.showEditor",
+          "when": "false"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "groupterm.newTerminal",
+        "key": "ctrl+alt+`"
+      },
+      {
+        "command": "groupterm.split",
+        "key": "ctrl+shift+5",
+        "when": "focusedView == 'groupterm.view' || activeWebviewPanelId == 'groupterm.editor'"
+      }
+    ],
+    "configuration": {
+      "title": "GroupTerm",
+      "properties": {
+        "groupterm.restoreLayout": {
+          "type": "boolean",
+          "default": true,
+          "description": "On window reload, recreate saved terminals (names, icons, colours, groups) with fresh shells."
+        },
+        "groupterm.borderWidth": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0,
+          "maximum": 8,
+          "description": "Width in pixels of the coloured border around the active terminal."
+        },
+        "groupterm.shiftEnterSequence": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "If set, Shift+Enter sends this text instead of a plain Enter (escape sequences like `\\u001b` allowed). For example `\\\\\\r` gives a line continuation in Claude Code. Empty = normal Enter."
+        },
+        "groupterm.scrollbackReplayChars": {
+          "type": "number",
+          "default": 2000000,
+          "description": "How many characters of output to keep per terminal so the view can be rebuilt if it is closed and reopened."
+        },
+        "groupterm.presets": {
+          "type": "array",
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Saved terminal layouts. Created from **Save Group as Preset** and opened from the layers button in the GroupTerm panel. Each terminal can have an optional `command` that runs when the preset opens.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "groups"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "terminals"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "terminals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "cwd"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "cwd": {
+                            "type": "string",
+                            "description": "Folder the shell starts in."
+                          },
+                          "icon": {
+                            "type": "string",
+                            "description": "Codicon id, e.g. terminal-powershell."
+                          },
+                          "color": {
+                            "type": "string",
+                            "description": "Theme colour id (terminal.ansiRed) or hex (#ff8800)."
+                          },
+                          "profile": {
+                            "type": "string",
+                            "description": "Terminal profile name; default profile if omitted."
+                          },
+                          "command": {
+                            "type": "string",
+                            "description": "Optional command typed into the shell once it starts, e.g. `claude` or `cargo watch`."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit -p .",
+    "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@vscode/codicons": "0.0.46-24",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0"
+  }
+}

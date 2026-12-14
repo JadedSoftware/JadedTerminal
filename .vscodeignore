@@ -1,0 +1,6 @@
+**
+!dist/**
+!media/icon.svg
+!package.json
+!README.md
+dist/*.map
