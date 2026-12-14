@@ -83,6 +83,7 @@ export class PtyCore {
           s.owner = c;
           if (s.orphanTimer) { clearTimeout(s.orphanTimer); s.orphanTimer = undefined; }
           sessions.push({ id, pid: s.pty.pid, cols: s.cols, rows: s.rows });
+          this.log(`attached session ${id} (pid ${s.pty.pid})`);
         }
         c.send({ t: 'attached', reqId: m.reqId, sessions });
         // Hook events that arrived while no window was attached, after the client knows the sessions.

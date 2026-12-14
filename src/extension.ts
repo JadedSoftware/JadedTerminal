@@ -556,7 +556,12 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   private async hostReady(host: Host): Promise<void> {
     host.ready = false;
     await this.started;
-    const replay = this.backend ? await this.backend.replay() : {};
+    // The reply callback runs synchronously as the reply is read, so output that follows it in the
+    // same chunk from the pty host already finds this host ready.
+    if (this.backend) { this.backend.replay(replay => this.hostInit(host, replay)); } else { this.hostInit(host, {}); }
+  }
+
+  private hostInit(host: Host, replay: Record<string, string>): void {
     if (!this.hosts.has(host)) { return; }
     host.ready = true;
     if (host.activeId && !this.layout.terms[host.activeId]) { host.activeId = undefined; }
@@ -939,8 +944,11 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     if (m.event === 'SessionEnd') {
       if (t.resume) { delete t.resume; this.save(); }
     } else if (m.event && m.event !== 'rename' && typeof m.session === 'string' && m.session && m.agent) {
-      const cwd = typeof m.cwd === 'string' && m.cwd ? m.cwd : t.resume?.cwd;
-      if (t.resume?.session !== m.session || t.resume.agent !== m.agent || t.resume.cwd !== cwd) {
+      // Resuming is per directory, so keep the directory the session was first seen in; a later
+      // event may report wherever the agent has cd'd to since.
+      const same = t.resume?.session === m.session && t.resume.agent === m.agent;
+      const cwd = same && t.resume?.cwd ? t.resume.cwd : (typeof m.cwd === 'string' && m.cwd ? m.cwd : undefined);
+      if (!same || t.resume?.cwd !== cwd) {
         t.resume = { agent: m.agent, session: m.session, cwd };
         this.save();
       }
@@ -1281,7 +1289,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       hosts: [...this.hosts].map(h => ({ kind: h.kind, ready: h.ready, activeId: h.activeId })),
       layout: this.layout,
       backend: this.backend ? { persistent: this.backend.persistent, hookPipe: this.backend.hookPipe, hostPid: (this.backend as RemoteBackend).hostPid } : undefined,
-      sessions: [...this.sessions.values()].map(s => ({ id: s.id, cols: s.cols, rows: s.rows })),
+      sessions: [...this.sessions.values()].map(s => ({ id: s.id, cols: s.cols, rows: s.rows, reattached: s.started === 0 })),
     };
   }
 

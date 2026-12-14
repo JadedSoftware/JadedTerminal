@@ -39,8 +39,12 @@ export abstract class Backend {
     return this.request<Extract<ClientMsg, { t: 'attach' }>>({ t: 'attach', ids }).then(r => r.sessions);
   }
 
-  replay(): Promise<Record<string, string>> {
-    return this.request<Extract<ClientMsg, { t: 'replay' }>>({ t: 'replay' }).then(r => r.replay);
+  /** Calls back synchronously as the reply is read (not on a later microtask), so the caller can
+   *  switch to live output before any 'data' that follows the reply is dispatched. */
+  replay(onReply: (replay: Record<string, string>) => void): void {
+    const reqId = this.nextReq++;
+    this.waiting.set(reqId, { t: 'replay', done: m => onReply(m.t === 'replay' ? m.replay : {}) });
+    this.send({ t: 'replay', reqId });
   }
 
   protected receive(m: ServerMsg): void {
