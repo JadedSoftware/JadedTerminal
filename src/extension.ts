@@ -266,9 +266,32 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
 
   /** Connect to the shells' backend, then reattach or restart the terminals of the saved layout. */
   start(): Promise<void> {
-    const ids = Object.keys(this.layout.terms);
-    this.started = this.connect().then(() => this.restore(ids));
+    this.started = this.importLegacyLayout()
+      .then(() => this.connect())
+      .then(() => this.restore(Object.keys(this.layout.terms)));
     return this.started;
+  }
+
+  /**
+   * First run in a workspace after the rename: take over the layout of the old GroupTerm extension
+   * (its workspaceState is keyed by its own id, so we cannot read it directly). Its terminals come
+   * back with fresh shells.
+   */
+  private async importLegacyLayout(): Promise<void> {
+    if (this.ctx.workspaceState.get(LAYOUT_KEY) !== undefined) { return; }
+    const old = vscode.extensions.getExtension<{ debugInfo?: () => { layout?: Layout } }>('jadedsoftware.groupterm');
+    if (!old) { return; }
+    try {
+      const api = old.isActive ? old.exports : await old.activate();
+      const l = api?.debugInfo?.().layout;
+      if (!l || !Array.isArray(l.groups) || !l.groups.some(g => g.termIds.length)) { return; }
+      this.layout = JSON.parse(JSON.stringify(l)) as Layout;
+      for (const t of Object.values(this.layout.terms)) { delete t.agent; }
+      this.normalize();
+      this.save();
+    } catch (e) {
+      console.error('JadedTerminal: could not import the GroupTerm layout', e);
+    }
   }
 
   private async connect(): Promise<void> {
