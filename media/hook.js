@@ -50,7 +50,7 @@ function handle() {
   let p = {};
   try { p = JSON.parse(input || '{}'); } catch { /* not JSON */ }
   const ev = String(p.hook_event_name || '');
-  const msg = { termId, agent, event: ev, session: p.session_id };
+  const msg = { termId, agent, event: ev, session: p.session_id, cwd: p.cwd };
   if (ev === 'Notification') {
     msg.kind = p.notification_type || (/permission|approv/i.test(String(p.message || '')) ? 'permission_prompt' : '');
     msg.message = p.message;

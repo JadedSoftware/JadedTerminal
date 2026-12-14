@@ -16,8 +16,18 @@ export interface TermMeta {
   splitId?: string;
   /** The user named it by hand; agents (Claude Code, Codex) then leave the name alone. */
   userNamed?: boolean;
-  /** Live state of a Claude Code / Codex session running in it, reported by their hooks. Not kept across reloads. */
+  /** Live state of a Claude Code / Codex session running in it, reported by their hooks. */
   agent?: AgentStatus;
+  /** The last agent conversation started in it and not ended; reopened if the shell has to be restarted. */
+  resume?: AgentResume;
+}
+
+export interface AgentResume {
+  /** "claude" or "codex". */
+  agent: string;
+  session: string;
+  /** Where the agent was running; resuming is per directory. */
+  cwd?: string;
 }
 
 export type AgentState = 'idle' | 'busy' | 'waiting' | 'done';

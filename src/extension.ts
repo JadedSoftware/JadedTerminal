@@ -2,40 +2,47 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
-import * as net from 'net';
-import { AgentState, Group, Layout, Root, Split, TermMeta, TermConfig, ToWebview, FromWebview, Preset, PresetGroup, PresetTerminal } from './protocol';
+import { Backend, LocalBackend, RemoteBackend } from './backend';
+import { PtyModule } from './ptycore';
+import { ServerMsg } from './ptyproto';
+import { AgentResume, AgentState, Group, Layout, Root, Split, TermMeta, TermConfig, ToWebview, FromWebview, Preset, PresetGroup, PresetTerminal } from './protocol';
 
 // ---------------------------------------------------------------------------
 // node-pty: borrowed from VS Code's own install so we never have to rebuild a
 // native module against VS Code's Electron version.
 // ---------------------------------------------------------------------------
-interface IDisposable { dispose(): void }
-interface IPty {
-  readonly pid: number;
-  onData(cb: (d: string) => void): IDisposable;
-  onExit(cb: (e: { exitCode: number; signal?: number }) => void): IDisposable;
-  write(data: string): void;
-  resize(cols: number, rows: number): void;
-  kill(signal?: string): void;
-}
-interface PtyModule {
-  spawn(file: string, args: string[] | string, opts: Record<string, unknown>): IPty;
+function ptyPaths(): string[] {
+  return ['node_modules.asar/node-pty', 'node_modules/node-pty', 'node_modules.asar.unpacked/node-pty']
+    .map(rel => path.join(vscode.env.appRoot, rel));
 }
 
 let ptyModule: PtyModule | undefined;
 function loadPty(): PtyModule {
   if (ptyModule) { return ptyModule; }
   const errors: string[] = [];
-  for (const rel of ['node_modules.asar/node-pty', 'node_modules/node-pty', 'node_modules.asar.unpacked/node-pty']) {
+  for (const p of ptyPaths()) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      ptyModule = require(path.join(vscode.env.appRoot, rel)) as PtyModule;
+      ptyModule = require(p) as PtyModule;
       return ptyModule;
     } catch (e) {
-      errors.push(`${rel}: ${(e as Error).message}`);
+      errors.push(`${p}: ${(e as Error).message}`);
     }
   }
   throw new Error(`JadedTerminal could not load VS Code's node-pty.\n${errors.join('\n')}`);
+}
+
+function orphanTimeoutMs(): number {
+  const min = vscode.workspace.getConfiguration('jadedterminal').get<number>('orphanTimeoutMinutes') ?? 10;
+  return Math.max(0, min) * 60_000;
+}
+
+/** The command that reopens an agent conversation, or undefined for agents we cannot resume. */
+function resumeCommand(r: AgentResume): string | undefined {
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(r.session)) { return undefined; }
+  if (r.agent === 'claude') { return `claude --resume ${r.session}`; }
+  if (r.agent === 'codex') { return `codex resume ${r.session}`; }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -186,15 +193,15 @@ function termConfig(): TermConfig {
 // ---------------------------------------------------------------------------
 // Sessions and layout
 // ---------------------------------------------------------------------------
+/** A shell as the extension sees it; the pty itself lives in the backend (normally the pty host). */
 class Session {
-  pending = '';
-  flushTimer: NodeJS.Timeout | undefined;
-  replay: string[] = [];
-  replayLen = 0;
   cols = 80;
   rows = 24;
-  readonly started = Date.now();
-  constructor(readonly id: string, readonly pty: IPty) { }
+  /** When we started it; 0 for a shell we reattached to. Drives the "exited at once" warning. */
+  started = Date.now();
+  /** Typed into the shell once it prints its prompt. */
+  command: string | undefined;
+  constructor(readonly id: string, readonly file: string) { }
 }
 
 const LAYOUT_KEY = 'jadedterminal.layout';
@@ -235,11 +242,11 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   private saveTimer: NodeJS.Timeout | undefined;
   private codicons: string[] | undefined;
   private disposables: vscode.Disposable[] = [];
-  /** Named pipe the agent hook script (media/hook.js) reports to; passed to every shell as JADEDTERMINAL_PIPE. */
-  readonly pipePath = process.platform === 'win32'
-    ? `\\\\.\\pipe\\jadedterminal-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
-    : path.join(os.tmpdir(), `jadedterminal-${process.pid}-${Math.random().toString(36).slice(2, 8)}.sock`);
-  private pipeServer: net.Server | undefined;
+  /** Where the shells live: the pty host process, or the extension host as a fallback. */
+  private backend: Backend | undefined;
+  /** Settles once the backend is connected and the saved terminals are reattached or restarted. */
+  private started: Promise<void> = Promise.resolve();
+  private disposed = false;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     const saved = ctx.workspaceState.get<Layout>(LAYOUT_KEY);
@@ -247,39 +254,123 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       ? saved
       : { roots: [], groups: [], splits: {}, terms: {}, listWidth: 220 };
     this.normalize();
-    this.startPipe();
     this.disposables.push(vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('terminal.integrated') || e.affectsConfiguration('editor.fontFamily') || e.affectsConfiguration('editor.fontSize') || e.affectsConfiguration('jadedterminal')) {
         this.post({ type: 'config', config: termConfig() });
       }
+      if (e.affectsConfiguration('jadedterminal.orphanTimeoutMinutes')) {
+        this.backend?.send({ t: 'setOrphanTimeout', ms: orphanTimeoutMs() });
+      }
     }));
   }
 
-  /** Re-spawn shells for a layout saved by a previous window session. */
-  restore(): void {
-    const restore = vscode.workspace.getConfiguration('jadedterminal').get<boolean>('restoreLayout') ?? true;
-    const old = this.layout;
-    if (!restore) {
-      this.layout = { roots: old.roots, groups: old.groups.map(g => ({ ...g, termIds: [] })), splits: {}, terms: {}, listWidth: old.listWidth };
-      this.save();
-      return;
-    }
-    const profiles = getProfiles();
-    for (const g of old.groups) {
-      for (const id of [...g.termIds]) {
-        const meta = old.terms[id];
-        if (!meta) { g.termIds = g.termIds.filter(t => t !== id); continue; }
-        delete meta.agent;
-        const profile = (meta.profile && profiles[meta.profile]) || defaultProfile();
-        const cwd = fs.existsSync(meta.cwd) ? meta.cwd : defaultCwd();
-        if (!this.spawn(meta.id, profile, cwd)) {
-          g.termIds = g.termIds.filter(t => t !== id);
-          delete old.terms[id];
-        }
+  /** Connect to the shells' backend, then reattach or restart the terminals of the saved layout. */
+  start(): Promise<void> {
+    const ids = Object.keys(this.layout.terms);
+    this.started = this.connect().then(() => this.restore(ids));
+    return this.started;
+  }
+
+  private async connect(): Promise<void> {
+    const persistent = vscode.workspace.getConfiguration('jadedterminal').get<boolean>('persistentSessions') ?? true;
+    let backend: Backend | undefined;
+    if (persistent) {
+      try {
+        backend = await RemoteBackend.connect(path.join(this.ctx.extensionPath, 'dist', 'ptyhost.js'), ptyPaths(), orphanTimeoutMs());
+      } catch (e) {
+        void vscode.window.showWarningMessage(`JadedTerminal: could not start the background terminal host (${(e as Error).message}). Terminals will close when the window reloads.`);
       }
     }
-    if (old.activeId && !old.terms[old.activeId]) { old.activeId = undefined; }
-    this.save();
+    backend ??= new LocalBackend(loadPty());
+    backend.onMessage = m => this.onBackend(m);
+    backend.onLost = () => this.onBackendLost();
+    this.backend = backend;
+  }
+
+  /** The pty host went away (crashed or was killed): start a new one and bring the terminals back. */
+  private onBackendLost(): void {
+    if (this.disposed) { return; }
+    this.backend = undefined;
+    const ids = Object.keys(this.layout.terms);
+    this.started = (async () => {
+      await new Promise(r => setTimeout(r, 500));
+      await this.connect();
+      await this.restore(ids);
+    })();
+  }
+
+  private send(m: Parameters<Backend['send']>[0]): void {
+    if (this.backend) { this.backend.send(m); return; }
+    void this.started.then(() => this.backend?.send(m));
+  }
+
+  /**
+   * Bring back the terminals in `ids`: reattach to those whose shell is still running in the pty
+   * host, and start a fresh shell for the rest, reopening the Claude Code / Codex conversation that
+   * was running in it (jadedterminal.resumeAgents).
+   */
+  private async restore(ids: string[]): Promise<void> {
+    const backend = this.backend;
+    if (!backend) { return; }
+    const alive = new Map((await backend.attach(ids)).map(a => [a.id, a]));
+    const cfg = vscode.workspace.getConfiguration('jadedterminal');
+    const restoreLayout = cfg.get<boolean>('restoreLayout') ?? true;
+    const resumeAgents = cfg.get<boolean>('resumeAgents') ?? true;
+    const profiles = getProfiles();
+    for (const id of ids) {
+      const meta = this.layout.terms[id];
+      if (!meta) { continue; }
+      const a = alive.get(id);
+      if (a) {
+        const s = new Session(id, '');
+        s.cols = a.cols; s.rows = a.rows; s.started = 0;
+        this.sessions.set(id, s);
+        continue;
+      }
+      this.sessions.delete(id);
+      if (!restoreLayout) { this.removeTerm(id); continue; }
+      delete meta.agent;
+      const r = resumeAgents && meta.resume ? meta.resume : undefined;
+      const command = r ? resumeCommand(r) : undefined;
+      const want = command && r?.cwd ? r.cwd : meta.cwd;
+      const cwd = fs.existsSync(want) ? want : fs.existsSync(meta.cwd) ? meta.cwd : defaultCwd();
+      const profile = (meta.profile && profiles[meta.profile]) || defaultProfile();
+      this.spawn(id, profile, cwd, command);
+      // Replace what the old shell left on screen in any open view.
+      this.post({ type: 'clear', id });
+    }
+    this.pushState();
+  }
+
+  private onBackend(m: ServerMsg): void {
+    switch (m.t) {
+      case 'data': {
+        const s = this.sessions.get(m.id);
+        if (!s) { return; }
+        if (s.command) {
+          // The shell's first output is its prompt: now type the startup command.
+          const command = s.command;
+          s.command = undefined;
+          setTimeout(() => { if (this.sessions.get(m.id) === s) { this.send({ t: 'input', id: m.id, data: `${command}\r` }); } }, 400);
+        }
+        this.post({ type: 'data', id: m.id, data: m.data });
+        break;
+      }
+      case 'exit': {
+        const s = this.sessions.get(m.id);
+        if (!s) { return; }
+        this.sessions.delete(m.id);
+        const name = this.layout.terms[m.id]?.name ?? s.file;
+        if (m.error) {
+          void vscode.window.showErrorMessage(`JadedTerminal: failed to start ${s.file}: ${m.error}`);
+        } else if (m.code !== 0 && s.started && Date.now() - s.started < 2000) {
+          void vscode.window.showWarningMessage(`JadedTerminal: "${name}" exited with code ${m.code}.`);
+        }
+        this.removeTerm(m.id);
+        break;
+      }
+      case 'hook': this.onAgentEvent(m.msg as Parameters<Manager['onAgentEvent']>[0]); break;
+    }
   }
 
   // ---- webview ---------------------------------------------------------------
@@ -458,11 +549,21 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     this.save();
   }
 
-  private flush(s: Session): void {
-    if (s.flushTimer) { clearTimeout(s.flushTimer); s.flushTimer = undefined; }
-    if (!s.pending) { return; }
-    const data = s.pending; s.pending = '';
-    this.post({ type: 'data', id: s.id, data });
+  /**
+   * A webview (re)loaded: give it everything the shells have printed, then live output. Output that
+   * arrives before the replay is already part of it, so the host only turns ready once it has it.
+   */
+  private async hostReady(host: Host): Promise<void> {
+    host.ready = false;
+    await this.started;
+    const replay = this.backend ? await this.backend.replay() : {};
+    if (!this.hosts.has(host)) { return; }
+    host.ready = true;
+    if (host.activeId && !this.layout.terms[host.activeId]) { host.activeId = undefined; }
+    host.activeId ??= this.layout.activeId;
+    this.post({ type: 'init', layout: { ...this.layout, activeId: host.activeId }, config: termConfig(), replay, hostKind: host.kind, parked: this.isParked(host) }, host);
+    if (!this.isParked(host)) { this.lastHost ??= host; }
+    if (this.layout.groups.every(g => g.termIds.length === 0)) { this.newTerminal(); } else { this.pushState(); }
   }
 
   private save(): void {
@@ -472,22 +573,10 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
 
   private onMessage(host: Host, m: FromWebview): void {
     switch (m.type) {
-      case 'ready': {
-        // Deliver pending bytes to the hosts that are already live; this host gets them via the replay.
-        host.ready = false;
-        const replay: Record<string, string> = {};
-        for (const [id, s] of this.sessions) { this.flush(s); replay[id] = s.replay.join(''); }
-        host.ready = true;
-        if (host.activeId && !this.layout.terms[host.activeId]) { host.activeId = undefined; }
-        host.activeId ??= this.layout.activeId;
-        this.post({ type: 'init', layout: { ...this.layout, activeId: host.activeId }, config: termConfig(), replay, hostKind: host.kind, parked: this.isParked(host) }, host);
-        if (!this.isParked(host)) { this.lastHost ??= host; }
-        if (this.layout.groups.every(g => g.termIds.length === 0)) { this.newTerminal(); } else { this.pushState(); }
-        break;
-      }
+      case 'ready': void this.hostReady(host); break;
       case 'hostFocus': this.hostFocused(host); break;
       case 'input': {
-        this.sessions.get(m.id)?.pty.write(m.data);
+        if (this.sessions.has(m.id)) { this.send({ t: 'input', id: m.id, data: m.data }); }
         // Typing into a waiting/finished agent means it has been answered or seen.
         const a = this.layout.terms[m.id]?.agent;
         if (a && (a.state === 'waiting' || a.state === 'done') && !/^\x1b\[(?:[IO]|<[\d;]+[mM])$/.test(m.data)) {
@@ -504,7 +593,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         const s = this.sessions.get(m.id);
         if (s && m.cols > 0 && m.rows > 0 && (s.cols !== m.cols || s.rows !== m.rows)) {
           s.cols = m.cols; s.rows = m.rows;
-          try { s.pty.resize(m.cols, m.rows); } catch { /* exited */ }
+          this.send({ t: 'resize', id: m.id, cols: m.cols, rows: m.rows });
         }
         break;
       }
@@ -558,43 +647,21 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   // ---- terminals ---------------------------------------------------------------
+  /** Start a shell for terminal `id`. Failures arrive later as an 'exit' carrying an error. */
   private spawn(id: string, profile: ResolvedProfile, cwd: string, command?: string): boolean {
-    let p: IPty;
-    try {
-      p = loadPty().spawn(profile.path, profile.args, {
-        name: 'xterm-256color', cols: 80, rows: 24, cwd, useConpty: true,
-        env: { ...buildEnv(profile), JADEDTERMINAL_TERM_ID: id, JADEDTERMINAL_PIPE: this.pipePath },
-      });
-    } catch (e) {
-      void vscode.window.showErrorMessage(`JadedTerminal: failed to start ${profile.path}: ${(e as Error).message}`);
-      return false;
-    }
-    const s = new Session(id, p);
+    const s = new Session(id, profile.path);
+    s.command = command;
     this.sessions.set(id, s);
     const maxReplay = vscode.workspace.getConfiguration('jadedterminal').get<number>('scrollbackReplayChars') ?? 2_000_000;
-    let commandSent = !command;
-    p.onData(d => {
-      if (!commandSent) {
-        // Wait for the shell's first output (its prompt), then type the preset's startup command.
-        commandSent = true;
-        setTimeout(() => { if (this.sessions.get(id) === s) { s.pty.write(`${command}\r`); } }, 400);
-      }
-      s.replay.push(d);
-      s.replayLen += d.length;
-      while (s.replayLen > maxReplay && s.replay.length > 1) { s.replayLen -= s.replay.shift()!.length; }
-      s.pending += d;
-      if (!s.flushTimer) {
-        s.flushTimer = setTimeout(() => this.flush(s), 6);
-      }
-    });
-    p.onExit(e => {
-      if (this.sessions.get(id) !== s) { return; }
-      this.sessions.delete(id);
-      if (e.exitCode !== 0 && Date.now() - s.started < 2000) {
-        void vscode.window.showWarningMessage(`JadedTerminal: "${this.layout.terms[id]?.name ?? profile.name}" exited with code ${e.exitCode}.`);
-      }
-      this.removeTerm(id);
-    });
+    // The pipe the hook reports to is only known once connected, so build the env at send time.
+    const go = () => {
+      if (this.sessions.get(id) !== s || !this.backend) { return; }
+      this.backend.send({
+        t: 'spawn', id, file: profile.path, args: profile.args, cwd, cols: s.cols, rows: s.rows, maxReplay,
+        env: { ...buildEnv(profile), JADEDTERMINAL_TERM_ID: id, JADEDTERMINAL_PIPE: this.backend.hookPipe },
+      });
+    };
+    if (this.backend) { go(); } else { void this.started.then(go); }
     return true;
   }
 
@@ -860,32 +927,24 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   // ---- agent hooks (Claude Code / Codex) ---------------------------------------
-  private startPipe(): void {
-    const server = net.createServer(sock => {
-      let buf = '';
-      sock.setEncoding('utf8');
-      sock.on('data', d => { buf += d; if (buf.length > 65536) { sock.destroy(); } });
-      sock.on('end', () => {
-        for (const line of buf.split('\n')) {
-          if (!line.trim()) { continue; }
-          try { this.onAgentEvent(JSON.parse(line)); } catch { /* malformed */ }
-        }
-      });
-      sock.on('error', () => { /* client went away */ });
-    });
-    server.on('error', e => console.error('JadedTerminal hook pipe:', e));
-    server.listen(this.pipePath);
-    this.pipeServer = server;
-  }
-
   /** Is this terminal on screen in some JadedTerminal view right now? */
   private isShown(id: string): boolean {
     return [...this.hosts].some(h => h.activeId === id && (h.view?.visible || h.panel?.visible) && !this.isParked(h));
   }
 
-  private onAgentEvent(m: { termId?: string; agent?: string; event?: string; kind?: string; name?: string }): void {
+  private onAgentEvent(m: { termId?: string; agent?: string; event?: string; kind?: string; name?: string; session?: string; cwd?: string }): void {
     const t = m.termId ? this.layout.terms[m.termId] : undefined;
     if (!t) { return; }
+    // Remember the conversation so a restarted shell can reopen it; forget it once it ends.
+    if (m.event === 'SessionEnd') {
+      if (t.resume) { delete t.resume; this.save(); }
+    } else if (m.event && m.event !== 'rename' && typeof m.session === 'string' && m.session && m.agent) {
+      const cwd = typeof m.cwd === 'string' && m.cwd ? m.cwd : t.resume?.cwd;
+      if (t.resume?.session !== m.session || t.resume.agent !== m.agent || t.resume.cwd !== cwd) {
+        t.resume = { agent: m.agent, session: m.session, cwd };
+        this.save();
+      }
+    }
     if (m.event === 'rename') {
       const name = String(m.name ?? '').trim().slice(0, 60);
       if (!name || t.userNamed || t.name === name) { return; }
@@ -1178,8 +1237,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     });
     reg('kill', arg => {
       const id = this.termArg(arg); if (!id) { return; }
-      const s = this.sessions.get(id);
-      if (s) { try { s.pty.kill(); } catch { /* already gone */ } this.sessions.delete(id); }
+      if (this.sessions.delete(id)) { this.send({ t: 'kill', id }); }
       this.removeTerm(id);
     });
     reg('clear', arg => {
@@ -1222,16 +1280,19 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     return {
       hosts: [...this.hosts].map(h => ({ kind: h.kind, ready: h.ready, activeId: h.activeId })),
       layout: this.layout,
-      sessions: [...this.sessions.values()].map(s => ({ id: s.id, cols: s.cols, rows: s.rows, replay: s.replay.join('').slice(-400) })),
+      backend: this.backend ? { persistent: this.backend.persistent, hookPipe: this.backend.hookPipe, hostPid: (this.backend as RemoteBackend).hostPid } : undefined,
+      sessions: [...this.sessions.values()].map(s => ({ id: s.id, cols: s.cols, rows: s.rows })),
     };
   }
 
   dispose(): void {
-    for (const s of this.sessions.values()) { try { s.pty.kill(); } catch { /* ignore */ } }
+    // With the pty host, this only closes our connection: the shells keep running for the next
+    // extension host to reattach. With the in-process fallback it kills them.
+    this.disposed = true;
+    this.backend?.dispose();
     this.sessions.clear();
     if (this.saveTimer) { clearTimeout(this.saveTimer); }
     void this.ctx.workspaceState.update(LAYOUT_KEY, this.layout);
-    this.pipeServer?.close();
     for (const d of this.disposables) { d.dispose(); }
   }
 }
@@ -1248,12 +1309,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   }));
   installHookScript(ctx);
   void migrateLegacySettings();
-  try {
-    loadPty();
-    mgr.restore();
-  } catch (e) {
-    void vscode.window.showErrorMessage((e as Error).message);
-  }
+  mgr.start().catch(e => void vscode.window.showErrorMessage(`JadedTerminal: ${(e as Error).message}`));
   return { manager: mgr, debugInfo: () => mgr.debugInfo(), loadPreset: (p: Preset) => mgr.loadPreset(p), snapshotGroup: (g: Group) => mgr.snapshotGroup(g) };
 }
 

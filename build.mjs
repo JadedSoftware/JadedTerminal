@@ -22,6 +22,7 @@ fs.writeFileSync(`${out}/codicons.json`, JSON.stringify([...new Set(names)].sort
 const common = { bundle: true, sourcemap: watch, minify: !watch, logLevel: 'info' };
 const ctxs = await Promise.all([
   esbuild.context({ ...common, entryPoints: ['src/extension.ts'], outfile: `${out}/extension.js`, platform: 'node', format: 'cjs', target: 'node20', external: ['vscode'] }),
+  esbuild.context({ ...common, entryPoints: ['src/ptyhost.ts'], outfile: `${out}/ptyhost.js`, platform: 'node', format: 'cjs', target: 'node20' }),
   esbuild.context({ ...common, entryPoints: ['src/webview/main.ts'], outfile: `${out}/webview.js`, platform: 'browser', format: 'iife', target: 'es2022' }),
 ]);
 if (watch) {

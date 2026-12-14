@@ -399,7 +399,23 @@
         "jadedterminal.restoreLayout": {
           "type": "boolean",
           "default": true,
-          "description": "On window reload, recreate saved terminals (names, icons, colours, groups) with fresh shells."
+          "description": "When a window opens, bring back its saved terminals (names, icons, colours, groups). Shells still running in the background terminal host are reattached; the rest get fresh shells."
+        },
+        "jadedterminal.persistentSessions": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run shells in a background terminal host process so they survive window reloads and extension installs or updates. Off: shells run inside the extension host and close with it. Takes effect on the next window reload."
+        },
+        "jadedterminal.orphanTimeoutMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "markdownDescription": "How long the background terminal host keeps a shell alive with no window attached to it (for example after the window is closed). `0` keeps it until it exits on its own."
+        },
+        "jadedterminal.resumeAgents": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "When a terminal's shell could not be kept (the host was gone, or the shell outlived `orphanTimeoutMinutes`), reopen the Claude Code or Codex conversation that was running in it with `claude --resume` / `codex resume`."
         },
         "jadedterminal.borderWidth": {
           "type": "number",
