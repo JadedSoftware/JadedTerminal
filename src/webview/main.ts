@@ -752,7 +752,7 @@ function renderToolbar(kind: 'view' | 'editor'): void {
   bar.appendChild(spacer);
   if (kind === 'view') {
     bar.append(
-      button('go-to-file', 'Open in Editor (moves GroupTerm into an editor tab)', () => cmd('openInEditor')),
+      button('go-to-file', 'Open in Editor (moves JadedTerminal into an editor tab)', () => cmd('openInEditor')),
       button('window', 'Open in New Window', () => cmd('openInNewWindow')),
     );
   } else {
@@ -862,7 +862,7 @@ window.addEventListener('message', (ev: MessageEvent<ToWebview>) => {
   }
 });
 
-// Several GroupTerm hosts can show the same terminal; the one in use decides the shell's size.
+// Several JadedTerminal hosts can show the same terminal; the one in use decides the shell's size.
 window.addEventListener('focus', () => {
   post({ type: 'hostFocus' });
   const v = layout.activeId ? views.get(layout.activeId) : undefined;

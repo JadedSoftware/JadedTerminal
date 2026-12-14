@@ -35,7 +35,7 @@ function loadPty(): PtyModule {
       errors.push(`${rel}: ${(e as Error).message}`);
     }
   }
-  throw new Error(`GroupTerm could not load VS Code's node-pty.\n${errors.join('\n')}`);
+  throw new Error(`JadedTerminal could not load VS Code's node-pty.\n${errors.join('\n')}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +161,7 @@ function buildEnv(profile: ResolvedProfile): Record<string, string> {
 function termConfig(): TermConfig {
   const t = vscode.workspace.getConfiguration('terminal.integrated');
   const ed = vscode.workspace.getConfiguration('editor');
-  const g = vscode.workspace.getConfiguration('groupterm');
+  const g = vscode.workspace.getConfiguration('jadedterminal');
   const cursor = t.get<string>('cursorStyle') ?? 'block';
   const release = os.release().split('.');
   return {
@@ -197,7 +197,7 @@ class Session {
   constructor(readonly id: string, readonly pty: IPty) { }
 }
 
-const LAYOUT_KEY = 'groupterm.layout';
+const LAYOUT_KEY = 'jadedterminal.layout';
 const COLORS: { label: string; id?: string }[] = [
   { label: 'Default (no colour)' },
   { label: 'Red', id: 'terminal.ansiRed' },
@@ -228,17 +228,17 @@ interface Host {
 class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   private layout: Layout;
   private sessions = new Map<string, Session>();
-  /** Every open GroupTerm UI: the bottom-panel view and any editor tabs. They share terminals and groups. */
+  /** Every open JadedTerminal UI: the bottom-panel view and any editor tabs. They share terminals and groups. */
   private hosts = new Set<Host>();
   /** The host the user interacted with last; new terminals and reveals go there. */
   private lastHost: Host | undefined;
   private saveTimer: NodeJS.Timeout | undefined;
   private codicons: string[] | undefined;
   private disposables: vscode.Disposable[] = [];
-  /** Named pipe the agent hook script (media/hook.js) reports to; passed to every shell as GROUPTERM_PIPE. */
+  /** Named pipe the agent hook script (media/hook.js) reports to; passed to every shell as JADEDTERMINAL_PIPE. */
   readonly pipePath = process.platform === 'win32'
-    ? `\\\\.\\pipe\\groupterm-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
-    : path.join(os.tmpdir(), `groupterm-${process.pid}-${Math.random().toString(36).slice(2, 8)}.sock`);
+    ? `\\\\.\\pipe\\jadedterminal-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+    : path.join(os.tmpdir(), `jadedterminal-${process.pid}-${Math.random().toString(36).slice(2, 8)}.sock`);
   private pipeServer: net.Server | undefined;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
@@ -249,7 +249,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     this.normalize();
     this.startPipe();
     this.disposables.push(vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('terminal.integrated') || e.affectsConfiguration('editor.fontFamily') || e.affectsConfiguration('editor.fontSize') || e.affectsConfiguration('groupterm')) {
+      if (e.affectsConfiguration('terminal.integrated') || e.affectsConfiguration('editor.fontFamily') || e.affectsConfiguration('editor.fontSize') || e.affectsConfiguration('jadedterminal')) {
         this.post({ type: 'config', config: termConfig() });
       }
     }));
@@ -257,7 +257,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
 
   /** Re-spawn shells for a layout saved by a previous window session. */
   restore(): void {
-    const restore = vscode.workspace.getConfiguration('groupterm').get<boolean>('restoreLayout') ?? true;
+    const restore = vscode.workspace.getConfiguration('jadedterminal').get<boolean>('restoreLayout') ?? true;
     const old = this.layout;
     if (!restore) {
       this.layout = { roots: old.roots, groups: old.groups.map(g => ({ ...g, termIds: [] })), splits: {}, terms: {}, listWidth: old.listWidth };
@@ -289,14 +289,14 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     view.onDidChangeVisibility(() => { if (view.visible) { this.hostFocused(host); } });
   }
 
-  /** Open GroupTerm as an editor tab (or adopt one VS Code restored after a reload). */
+  /** Open JadedTerminal as an editor tab (or adopt one VS Code restored after a reload). */
   openEditor(existing?: vscode.WebviewPanel): vscode.WebviewPanel {
     const already = !existing && this.editorHosts()[0]?.panel;
     if (already) {
       already.reveal(undefined, false);
       return already;
     }
-    const panel = existing ?? vscode.window.createWebviewPanel('groupterm.editor', 'GroupTerm',
+    const panel = existing ?? vscode.window.createWebviewPanel('jadedterminal.editor', 'JadedTerminal',
       { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
       { enableScripts: true, retainContextWhenHidden: true });
     panel.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'icon.svg');
@@ -308,10 +308,10 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     return panel;
   }
 
-  /** Close the editor tab(s) and bring GroupTerm back to its panel/sidebar view. */
+  /** Close the editor tab(s) and bring JadedTerminal back to its panel/sidebar view. */
   private async moveToPanel(): Promise<void> {
     for (const h of this.editorHosts()) { h.panel?.dispose(); }
-    await vscode.commands.executeCommand('groupterm.view.focus');
+    await vscode.commands.executeCommand('jadedterminal.view.focus');
   }
 
   private attach(webview: vscode.Webview, h: Pick<Host, 'kind' | 'view' | 'panel'>): Host {
@@ -336,7 +336,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     return [...this.hosts].filter(h => h.kind === 'editor');
   }
 
-  /** While GroupTerm lives in an editor tab, the panel/sidebar view only shows a pointer to it. */
+  /** While JadedTerminal lives in an editor tab, the panel/sidebar view only shows a pointer to it. */
   private isParked(h: Host): boolean {
     return h.kind === 'view' && this.editorHosts().length > 0;
   }
@@ -387,7 +387,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   </div>
 </div>
 <div id="parked" class="hidden">
-  <p>GroupTerm is open in an editor tab.</p>
+  <p>JadedTerminal is open in an editor tab.</p>
   <div>
     <button data-action="showEditor">Show It</button>
     <button data-action="moveToPanel" class="secondary">Move Back Here</button>
@@ -452,7 +452,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       this.post({ type: 'state', layout: { ...this.layout, activeId: h.activeId } }, h);
       if (h.panel) {
         const name = h.activeId ? this.layout.terms[h.activeId]?.name : undefined;
-        h.panel.title = name ? `${name} — GroupTerm` : 'GroupTerm';
+        h.panel.title = name ? `${name} — JadedTerminal` : 'JadedTerminal';
       }
     }
     this.save();
@@ -509,7 +509,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         break;
       }
       case 'select': this.select(host, m.id); break;
-      case 'command': void vscode.commands.executeCommand(`groupterm.${m.command}`, m.arg); break;
+      case 'command': void vscode.commands.executeCommand(`jadedterminal.${m.command}`, m.arg); break;
       case 'move': this.move(m.id, m.groupId, m.beforeId, m.joinId); break;
       case 'moveSplit': this.moveSplit(m.splitId, m.groupId, m.beforeId); break;
       case 'toggleSplit': {
@@ -563,15 +563,15 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     try {
       p = loadPty().spawn(profile.path, profile.args, {
         name: 'xterm-256color', cols: 80, rows: 24, cwd, useConpty: true,
-        env: { ...buildEnv(profile), GROUPTERM_TERM_ID: id, GROUPTERM_PIPE: this.pipePath },
+        env: { ...buildEnv(profile), JADEDTERMINAL_TERM_ID: id, JADEDTERMINAL_PIPE: this.pipePath },
       });
     } catch (e) {
-      void vscode.window.showErrorMessage(`GroupTerm: failed to start ${profile.path}: ${(e as Error).message}`);
+      void vscode.window.showErrorMessage(`JadedTerminal: failed to start ${profile.path}: ${(e as Error).message}`);
       return false;
     }
     const s = new Session(id, p);
     this.sessions.set(id, s);
-    const maxReplay = vscode.workspace.getConfiguration('groupterm').get<number>('scrollbackReplayChars') ?? 2_000_000;
+    const maxReplay = vscode.workspace.getConfiguration('jadedterminal').get<number>('scrollbackReplayChars') ?? 2_000_000;
     let commandSent = !command;
     p.onData(d => {
       if (!commandSent) {
@@ -591,7 +591,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       if (this.sessions.get(id) !== s) { return; }
       this.sessions.delete(id);
       if (e.exitCode !== 0 && Date.now() - s.started < 2000) {
-        void vscode.window.showWarningMessage(`GroupTerm: "${this.layout.terms[id]?.name ?? profile.name}" exited with code ${e.exitCode}.`);
+        void vscode.window.showWarningMessage(`JadedTerminal: "${this.layout.terms[id]?.name ?? profile.name}" exited with code ${e.exitCode}.`);
       }
       this.removeTerm(id);
     });
@@ -603,7 +603,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     icon?: string; color?: string; command?: string; reveal?: boolean; splitId?: string;
   } = {}): string | undefined {
     const profile = opts.profile ?? defaultProfile();
-    if (!profile) { void vscode.window.showErrorMessage('GroupTerm: no shell profile found.'); return undefined; }
+    if (!profile) { void vscode.window.showErrorMessage('JadedTerminal: no shell profile found.'); return undefined; }
     let group = opts.groupId ? this.group(opts.groupId) : undefined;
     if (!group && this.layout.activeId) { group = this.groupOf(this.layout.activeId); }
     if (!group) { group = this.layout.groups[0] ?? this.addGroup('Terminals'); }
@@ -659,12 +659,12 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
 
   // ---- presets -------------------------------------------------------------------
   private presets(): Preset[] {
-    const raw = vscode.workspace.getConfiguration('groupterm').get<Preset[]>('presets') ?? [];
+    const raw = vscode.workspace.getConfiguration('jadedterminal').get<Preset[]>('presets') ?? [];
     return Array.isArray(raw) ? raw.filter(p => p && typeof p.name === 'string' && Array.isArray(p.groups)) : [];
   }
 
   private async writePresets(list: Preset[]): Promise<void> {
-    await vscode.workspace.getConfiguration('groupterm').update('presets', list, vscode.ConfigurationTarget.Global);
+    await vscode.workspace.getConfiguration('jadedterminal').update('presets', list, vscode.ConfigurationTarget.Global);
   }
 
   snapshotGroup(g: Group): PresetGroup {
@@ -684,7 +684,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   private async savePreset(root: Root): Promise<void> {
     const groups = this.groupsOf(root).filter(g => g.termIds.length);
     if (!groups.length) {
-      void vscode.window.showWarningMessage(`GroupTerm: nothing to save, "${root.name}" has no terminals.`);
+      void vscode.window.showWarningMessage(`JadedTerminal: nothing to save, "${root.name}" has no terminals.`);
       return;
     }
     const name = await vscode.window.showInputBox({ prompt: 'Preset name (saves every group in this layout)', value: root.preset ?? root.name });
@@ -703,7 +703,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     this.pushState();
     const count = preset.groups.reduce((n, g) => n + g.terminals.length, 0);
     void vscode.window.showInformationMessage(
-      `GroupTerm: saved preset "${name}" (${preset.groups.length} group${preset.groups.length === 1 ? '' : 's'}, ${count} terminal${count === 1 ? '' : 's'}).`);
+      `JadedTerminal: saved preset "${name}" (${preset.groups.length} group${preset.groups.length === 1 ? '' : 's'}, ${count} terminal${count === 1 ? '' : 's'}).`);
   }
 
   loadPreset(preset: Preset): void {
@@ -726,7 +726,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         }
         const profile = (t.profile && profiles[t.profile]) || defaultProfile();
         if (t.cwd && !fs.existsSync(t.cwd)) {
-          void vscode.window.showWarningMessage(`GroupTerm: "${t.name}" path no longer exists (${t.cwd}); opened in the default folder.`);
+          void vscode.window.showWarningMessage(`JadedTerminal: "${t.name}" path no longer exists (${t.cwd}); opened in the default folder.`);
         }
         this.newTerminal({
           groupId: g.id, profile, cwd: t.cwd, name: t.name, exactName: true,
@@ -779,8 +779,8 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       qp.hide();
       if (!item) { return; }
       if (item.preset) { this.loadPreset(item.preset); }
-      else if (item.action === 'save') { void vscode.commands.executeCommand('groupterm.saveLayoutPreset'); }
-      else if (item.action === 'edit') { void vscode.commands.executeCommand('workbench.action.openSettingsJson', { revealSetting: { key: 'groupterm.presets' } }); }
+      else if (item.action === 'save') { void vscode.commands.executeCommand('jadedterminal.saveLayoutPreset'); }
+      else if (item.action === 'edit') { void vscode.commands.executeCommand('workbench.action.openSettingsJson', { revealSetting: { key: 'jadedterminal.presets' } }); }
     });
     qp.onDidHide(() => qp.dispose());
     qp.show();
@@ -788,7 +788,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
 
   private async reveal(): Promise<void> {
     const host = this.lastHost && !this.isParked(this.lastHost) ? this.lastHost : this.editorHosts()[0];
-    if (!host) { await vscode.commands.executeCommand('groupterm.view.focus'); return; }
+    if (!host) { await vscode.commands.executeCommand('jadedterminal.view.focus'); return; }
     if (host.panel) { host.panel.reveal(undefined, false); }
     else if (host.view) { host.view.show(true); }
     this.post({ type: 'focus', id: host.activeId }, host);
@@ -873,12 +873,12 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       });
       sock.on('error', () => { /* client went away */ });
     });
-    server.on('error', e => console.error('GroupTerm hook pipe:', e));
+    server.on('error', e => console.error('JadedTerminal hook pipe:', e));
     server.listen(this.pipePath);
     this.pipeServer = server;
   }
 
-  /** Is this terminal on screen in some GroupTerm view right now? */
+  /** Is this terminal on screen in some JadedTerminal view right now? */
   private isShown(id: string): boolean {
     return [...this.hosts].some(h => h.activeId === id && (h.view?.visible || h.panel?.visible) && !this.isParked(h));
   }
@@ -1026,7 +1026,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
 
   registerCommands(): void {
     const reg = (name: string, fn: (arg?: unknown) => unknown) =>
-      this.disposables.push(vscode.commands.registerCommand(`groupterm.${name}`, fn));
+      this.disposables.push(vscode.commands.registerCommand(`jadedterminal.${name}`, fn));
 
     reg('newTerminal', () => this.newTerminal());
     reg('openInEditor', () => { this.openEditor(); });
@@ -1055,13 +1055,13 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     });
     reg('killSplit', async arg => {
       const sp = this.splitArg(arg); if (!sp) { return; }
-      for (const id of this.splitMembers(sp.id)) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+      for (const id of this.splitMembers(sp.id)) { await vscode.commands.executeCommand('jadedterminal.kill', { termId: id }); }
     });
     reg('showEditor', () => { this.editorHosts()[0]?.panel?.reveal(undefined, false); });
     reg('openPreset', () => this.pickPreset());
     reg('saveLayoutPreset', arg => {
       const r = this.rootArg(arg);
-      if (!r) { void vscode.window.showWarningMessage('GroupTerm: no layout to save.'); return; }
+      if (!r) { void vscode.window.showWarningMessage('JadedTerminal: no layout to save.'); return; }
       return this.savePreset(r);
     });
     reg('newLayout', async () => {
@@ -1087,15 +1087,15 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
           'Close Layout');
         if (!ok) { return; }
       }
-      for (const id of ids) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+      for (const id of ids) { await vscode.commands.executeCommand('jadedterminal.kill', { termId: id }); }
       this.layout.groups = this.layout.groups.filter(g => g.rootId !== r.id);
       this.layout.roots = this.layout.roots.filter(x => x !== r);
       this.pushState();
     });
-    reg('openInGroupTerm', async (arg?: unknown) => {
+    reg('openInJadedTerminal', async (arg?: unknown) => {
       // Explorer passes the clicked Uri; from the palette fall back to the active editor's file.
       const uri = arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document.uri;
-      if (!uri || uri.scheme !== 'file') { void vscode.window.showWarningMessage('GroupTerm: select a file or folder on disk.'); return; }
+      if (!uri || uri.scheme !== 'file') { void vscode.window.showWarningMessage('JadedTerminal: select a file or folder on disk.'); return; }
       let dir = uri.fsPath;
       try {
         const stat = await vscode.workspace.fs.stat(uri);
@@ -1201,7 +1201,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
           `Group "${g.name}" has ${g.termIds.length} terminal(s).`, { modal: true }, ...choices);
         if (!answer) { return; }
         if (answer === 'Kill Terminals') {
-          for (const id of [...g.termIds]) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+          for (const id of [...g.termIds]) { await vscode.commands.executeCommand('jadedterminal.kill', { termId: id }); }
         } else {
           others[0].termIds.push(...g.termIds);
           g.termIds = [];
@@ -1211,9 +1211,9 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       this.pushState();
     });
     reg('killAll', async () => {
-      const ok = await vscode.window.showWarningMessage('Kill all GroupTerm terminals?', { modal: true }, 'Kill All');
+      const ok = await vscode.window.showWarningMessage('Kill all JadedTerminal terminals?', { modal: true }, 'Kill All');
       if (!ok) { return; }
-      for (const id of Object.keys(this.layout.terms)) { await vscode.commands.executeCommand('groupterm.kill', { termId: id }); }
+      for (const id of Object.keys(this.layout.terms)) { await vscode.commands.executeCommand('jadedterminal.kill', { termId: id }); }
     });
   }
 
@@ -1240,13 +1240,14 @@ export function activate(ctx: vscode.ExtensionContext) {
   const mgr = new Manager(ctx);
   ctx.subscriptions.push(mgr);
   mgr.registerCommands();
-  ctx.subscriptions.push(vscode.window.registerWebviewViewProvider('groupterm.view', mgr, {
+  ctx.subscriptions.push(vscode.window.registerWebviewViewProvider('jadedterminal.view', mgr, {
     webviewOptions: { retainContextWhenHidden: true },
   }));
-  ctx.subscriptions.push(vscode.window.registerWebviewPanelSerializer('groupterm.editor', {
+  ctx.subscriptions.push(vscode.window.registerWebviewPanelSerializer('jadedterminal.editor', {
     deserializeWebviewPanel: async (panel: vscode.WebviewPanel) => { mgr.openEditor(panel); },
   }));
   installHookScript(ctx);
+  void migrateLegacySettings();
   try {
     loadPty();
     mgr.restore();
@@ -1256,18 +1257,39 @@ export function activate(ctx: vscode.ExtensionContext) {
   return { manager: mgr, debugInfo: () => mgr.debugInfo(), loadPreset: (p: Preset) => mgr.loadPreset(p), snapshotGroup: (g: Group) => mgr.snapshotGroup(g) };
 }
 
-/** Keep ~/.groupterm/hook.js (referenced by the Claude Code / Codex hook config) in step with this build. */
+/** One-time carry-over of settings written while the extension was called GroupTerm (groupterm.*). */
+async function migrateLegacySettings(): Promise<void> {
+  const oldCfg = vscode.workspace.getConfiguration('groupterm');
+  const newCfg = vscode.workspace.getConfiguration('jadedterminal');
+  const targets: [string, vscode.ConfigurationTarget][] = [
+    ['globalValue', vscode.ConfigurationTarget.Global],
+    ['workspaceValue', vscode.ConfigurationTarget.Workspace],
+  ];
+  for (const key of ['restoreLayout', 'borderWidth', 'shiftEnterSequence', 'scrollbackReplayChars', 'presets']) {
+    const o = oldCfg.inspect(key);
+    const n = newCfg.inspect(key);
+    for (const [field, target] of targets) {
+      const ov = (o as Record<string, unknown> | undefined)?.[field];
+      const nv = (n as Record<string, unknown> | undefined)?.[field];
+      if (ov !== undefined && nv === undefined) {
+        try { await newCfg.update(key, ov, target); } catch { /* no workspace open, etc. */ }
+      }
+    }
+  }
+}
+
+/** Keep ~/.jadedterminal/hook.js (referenced by the Claude Code / Codex hook config) in step with this build. */
 function installHookScript(ctx: vscode.ExtensionContext): void {
   try {
     const src = path.join(ctx.extensionPath, 'dist', 'hook.js');
-    const dir = path.join(os.homedir(), '.groupterm');
+    const dir = path.join(os.homedir(), '.jadedterminal');
     const dst = path.join(dir, 'hook.js');
     const body = fs.readFileSync(src);
     if (fs.existsSync(dst) && fs.readFileSync(dst).equals(body)) { return; }
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(dst, body);
   } catch (e) {
-    console.error('GroupTerm: could not install hook script', e);
+    console.error('JadedTerminal: could not install hook script', e);
   }
 }
 

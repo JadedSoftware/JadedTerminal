@@ -1,4 +1,4 @@
-# GroupTerm
+# JadedTerminal
 
 A terminal panel for VS Code built on xterm.js and VS Code's own node-pty:
 
@@ -7,4 +7,4 @@ A terminal panel for VS Code built on xterm.js and VS Code's own node-pty:
 - **Colour = border**: a terminal's colour (theme ANSI colour or a custom hex) draws its border, header tint and list stripe.
 - Layout (groups, names, icons, colours) is saved per workspace. On reload, fresh shells are started in the same places.
 
-Build: `npm run build`. Package: `npm run package`. Install with `code --install-extension groupterm-0.1.0.vsix`.
+Build: `npm run build`. Package: `npm run package`. Install with `code --install-extension jadedterminal-0.1.0.vsix`.

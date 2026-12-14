@@ -1,6 +1,6 @@
 {
-  "name": "groupterm",
-  "displayName": "GroupTerm",
+  "name": "jadedterminal",
+  "displayName": "JadedTerminal",
   "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
   "version": "0.1.0",
   "publisher": "jadedsoftware",
@@ -15,414 +15,414 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onStartupFinished",
-    "onWebviewPanel:groupterm.editor"
+    "onWebviewPanel:jadedterminal.editor"
   ],
   "contributes": {
     "viewsContainers": {
       "panel": [
         {
-          "id": "groupterm",
-          "title": "GroupTerm",
+          "id": "jadedterminal",
+          "title": "JadedTerminal",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "groupterm": [
+      "jadedterminal": [
         {
           "type": "webview",
-          "id": "groupterm.view",
-          "name": "GroupTerm"
+          "id": "jadedterminal.view",
+          "name": "JadedTerminal"
         }
       ]
     },
     "commands": [
       {
-        "command": "groupterm.newTerminal",
+        "command": "jadedterminal.newTerminal",
         "title": "New Terminal",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(add)"
       },
       {
-        "command": "groupterm.openInGroupTerm",
-        "title": "Open in GroupTerm",
-        "category": "GroupTerm",
+        "command": "jadedterminal.openInJadedTerminal",
+        "title": "Open in JadedTerminal",
+        "category": "JadedTerminal",
         "icon": "$(terminal)"
       },
       {
-        "command": "groupterm.newTerminalWithProfile",
+        "command": "jadedterminal.newTerminalWithProfile",
         "title": "New Terminal With Profile...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(chevron-down)"
       },
       {
-        "command": "groupterm.newGroup",
+        "command": "jadedterminal.newGroup",
         "title": "New Group",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(new-folder)"
       },
       {
-        "command": "groupterm.newTerminalInGroup",
+        "command": "jadedterminal.newTerminalInGroup",
         "title": "New Terminal in Group",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(add)"
       },
       {
-        "command": "groupterm.rename",
+        "command": "jadedterminal.rename",
         "title": "Rename Terminal...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(edit)"
       },
       {
-        "command": "groupterm.changeColor",
+        "command": "jadedterminal.changeColor",
         "title": "Change Terminal Color...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(symbol-color)"
       },
       {
-        "command": "groupterm.changeIcon",
+        "command": "jadedterminal.changeIcon",
         "title": "Change Terminal Icon...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(smiley)"
       },
       {
-        "command": "groupterm.moveToGroup",
+        "command": "jadedterminal.moveToGroup",
         "title": "Move Terminal to Group...",
-        "category": "GroupTerm"
+        "category": "JadedTerminal"
       },
       {
-        "command": "groupterm.kill",
+        "command": "jadedterminal.kill",
         "title": "Kill Terminal",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(trash)"
       },
       {
-        "command": "groupterm.clear",
+        "command": "jadedterminal.clear",
         "title": "Clear Terminal",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(clear-all)"
       },
       {
-        "command": "groupterm.renameGroup",
+        "command": "jadedterminal.renameGroup",
         "title": "Rename Group...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(edit)"
       },
       {
-        "command": "groupterm.deleteGroup",
+        "command": "jadedterminal.deleteGroup",
         "title": "Delete Group",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(close)"
       },
       {
-        "command": "groupterm.killAll",
+        "command": "jadedterminal.killAll",
         "title": "Kill All Terminals",
-        "category": "GroupTerm"
+        "category": "JadedTerminal"
       },
       {
-        "command": "groupterm.openPreset",
+        "command": "jadedterminal.openPreset",
         "title": "Open Preset...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(layers)"
       },
       {
-        "command": "groupterm.openInEditor",
-        "title": "Open GroupTerm in Editor",
-        "category": "GroupTerm",
+        "command": "jadedterminal.openInEditor",
+        "title": "Open JadedTerminal in Editor",
+        "category": "JadedTerminal",
         "icon": "$(go-to-file)"
       },
       {
-        "command": "groupterm.saveLayoutPreset",
+        "command": "jadedterminal.saveLayoutPreset",
         "title": "Save Layout as Preset...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(save)"
       },
       {
-        "command": "groupterm.newLayout",
+        "command": "jadedterminal.newLayout",
         "title": "New Layout",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(layers-dot)"
       },
       {
-        "command": "groupterm.renameLayout",
+        "command": "jadedterminal.renameLayout",
         "title": "Rename Layout...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(edit)"
       },
       {
-        "command": "groupterm.closeLayout",
+        "command": "jadedterminal.closeLayout",
         "title": "Close Layout",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(close)"
       },
       {
-        "command": "groupterm.openInNewWindow",
-        "title": "Open GroupTerm in New Window",
-        "category": "GroupTerm",
+        "command": "jadedterminal.openInNewWindow",
+        "title": "Open JadedTerminal in New Window",
+        "category": "JadedTerminal",
         "icon": "$(window)"
       },
       {
-        "command": "groupterm.moveToPanel",
-        "title": "Move GroupTerm Back to Panel",
-        "category": "GroupTerm",
+        "command": "jadedterminal.moveToPanel",
+        "title": "Move JadedTerminal Back to Panel",
+        "category": "JadedTerminal",
         "icon": "$(layout-panel)"
       },
       {
-        "command": "groupterm.showEditor",
-        "title": "Show GroupTerm Editor Tab",
-        "category": "GroupTerm"
+        "command": "jadedterminal.showEditor",
+        "title": "Show JadedTerminal Editor Tab",
+        "category": "JadedTerminal"
       },
       {
-        "command": "groupterm.split",
+        "command": "jadedterminal.split",
         "title": "Split Terminal",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(split-horizontal)"
       },
       {
-        "command": "groupterm.unsplit",
+        "command": "jadedterminal.unsplit",
         "title": "Unsplit",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(debug-disconnect)"
       },
       {
-        "command": "groupterm.renameSplit",
+        "command": "jadedterminal.renameSplit",
         "title": "Rename Split...",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(edit)"
       },
       {
-        "command": "groupterm.killSplit",
+        "command": "jadedterminal.killSplit",
         "title": "Kill All Terminals in Split",
-        "category": "GroupTerm",
+        "category": "JadedTerminal",
         "icon": "$(trash)"
       }
     ],
     "menus": {
       "explorer/context": [
         {
-          "command": "groupterm.openInGroupTerm",
+          "command": "jadedterminal.openInJadedTerminal",
           "when": "resourceScheme == file",
           "group": "navigation@31"
         }
       ],
       "editor/title/context": [
         {
-          "command": "groupterm.openInGroupTerm",
+          "command": "jadedterminal.openInJadedTerminal",
           "when": "resourceScheme == file",
           "group": "1_open@9"
         }
       ],
       "view/title": [
         {
-          "command": "groupterm.newTerminal",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.newTerminal",
+          "when": "view == jadedterminal.view",
           "group": "navigation@1"
         },
         {
-          "command": "groupterm.newTerminalWithProfile",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.newTerminalWithProfile",
+          "when": "view == jadedterminal.view",
           "group": "navigation@2"
         },
         {
-          "command": "groupterm.newGroup",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.newGroup",
+          "when": "view == jadedterminal.view",
           "group": "navigation@3"
         },
         {
-          "command": "groupterm.openPreset",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.openPreset",
+          "when": "view == jadedterminal.view",
           "group": "navigation@4"
         },
         {
-          "command": "groupterm.openInEditor",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.openInEditor",
+          "when": "view == jadedterminal.view",
           "group": "navigation@5"
         },
         {
-          "command": "groupterm.killAll",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.killAll",
+          "when": "view == jadedterminal.view",
           "group": "zz"
         },
         {
-          "command": "groupterm.newLayout",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.newLayout",
+          "when": "view == jadedterminal.view",
           "group": "zz@0"
         },
         {
-          "command": "groupterm.saveLayoutPreset",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.saveLayoutPreset",
+          "when": "view == jadedterminal.view",
           "group": "zz@1"
         },
         {
-          "command": "groupterm.openInNewWindow",
-          "when": "view == groupterm.view",
+          "command": "jadedterminal.openInNewWindow",
+          "when": "view == jadedterminal.view",
           "group": "navigation@6"
         }
       ],
       "webview/context": [
         {
-          "command": "groupterm.rename",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "command": "jadedterminal.rename",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'terminal'",
           "group": "1_edit@1"
         },
         {
-          "command": "groupterm.changeIcon",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "command": "jadedterminal.changeIcon",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'terminal'",
           "group": "1_edit@2"
         },
         {
-          "command": "groupterm.changeColor",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "command": "jadedterminal.changeColor",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'terminal'",
           "group": "1_edit@3"
         },
         {
-          "command": "groupterm.moveToGroup",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "command": "jadedterminal.moveToGroup",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'terminal'",
           "group": "2_move@1"
         },
         {
-          "command": "groupterm.clear",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "command": "jadedterminal.clear",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'terminal'",
           "group": "3_term@1"
         },
         {
-          "command": "groupterm.kill",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "command": "jadedterminal.kill",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'terminal'",
           "group": "3_term@2"
         },
         {
-          "command": "groupterm.newTerminalInGroup",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'group'",
+          "command": "jadedterminal.newTerminalInGroup",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'group'",
           "group": "1_new@1"
         },
         {
-          "command": "groupterm.renameGroup",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'group'",
+          "command": "jadedterminal.renameGroup",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'group'",
           "group": "2_edit@1"
         },
         {
-          "command": "groupterm.deleteGroup",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'group'",
+          "command": "jadedterminal.deleteGroup",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'group'",
           "group": "2_edit@2"
         },
         {
-          "command": "groupterm.newTerminal",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "command": "jadedterminal.newTerminal",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'list'",
           "group": "1_new@1"
         },
         {
-          "command": "groupterm.newGroup",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "command": "jadedterminal.newGroup",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'list'",
           "group": "1_new@2"
         },
         {
-          "command": "groupterm.openPreset",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "command": "jadedterminal.openPreset",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'list'",
           "group": "1_new@3"
         },
         {
-          "command": "groupterm.saveLayoutPreset",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "command": "jadedterminal.saveLayoutPreset",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'root'",
           "group": "1_save@1"
         },
         {
-          "command": "groupterm.newGroup",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "command": "jadedterminal.newGroup",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'root'",
           "group": "2_new@1"
         },
         {
-          "command": "groupterm.renameLayout",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "command": "jadedterminal.renameLayout",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'root'",
           "group": "3_edit@1"
         },
         {
-          "command": "groupterm.closeLayout",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'root'",
+          "command": "jadedterminal.closeLayout",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'root'",
           "group": "3_edit@2"
         },
         {
-          "command": "groupterm.newLayout",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'list'",
+          "command": "jadedterminal.newLayout",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'list'",
           "group": "1_new@4"
         },
         {
-          "command": "groupterm.split",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'terminal'",
+          "command": "jadedterminal.split",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'terminal'",
           "group": "3_term@0"
         },
         {
-          "command": "groupterm.split",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "command": "jadedterminal.split",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'split'",
           "group": "1_split@1"
         },
         {
-          "command": "groupterm.renameSplit",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "command": "jadedterminal.renameSplit",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'split'",
           "group": "2_edit@1"
         },
         {
-          "command": "groupterm.unsplit",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "command": "jadedterminal.unsplit",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'split'",
           "group": "2_edit@2"
         },
         {
-          "command": "groupterm.killSplit",
-          "when": "webviewId =~ /^groupterm\\./ && webviewSection == 'split'",
+          "command": "jadedterminal.killSplit",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'split'",
           "group": "3_kill@1"
         }
       ],
       "commandPalette": [
         {
-          "command": "groupterm.newTerminalInGroup",
+          "command": "jadedterminal.newTerminalInGroup",
           "when": "false"
         },
         {
-          "command": "groupterm.showEditor",
+          "command": "jadedterminal.showEditor",
           "when": "false"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "groupterm.newTerminal",
+        "command": "jadedterminal.newTerminal",
         "key": "ctrl+alt+`"
       },
       {
-        "command": "groupterm.split",
+        "command": "jadedterminal.split",
         "key": "ctrl+shift+5",
-        "when": "focusedView == 'groupterm.view' || activeWebviewPanelId == 'groupterm.editor'"
+        "when": "focusedView == 'jadedterminal.view' || activeWebviewPanelId == 'jadedterminal.editor'"
       }
     ],
     "configuration": {
-      "title": "GroupTerm",
+      "title": "JadedTerminal",
       "properties": {
-        "groupterm.restoreLayout": {
+        "jadedterminal.restoreLayout": {
           "type": "boolean",
           "default": true,
           "description": "On window reload, recreate saved terminals (names, icons, colours, groups) with fresh shells."
         },
-        "groupterm.borderWidth": {
+        "jadedterminal.borderWidth": {
           "type": "number",
           "default": 2,
           "minimum": 0,
           "maximum": 8,
           "description": "Width in pixels of the coloured border around the active terminal."
         },
-        "groupterm.shiftEnterSequence": {
+        "jadedterminal.shiftEnterSequence": {
           "type": "string",
           "default": "",
           "markdownDescription": "If set, Shift+Enter sends this text instead of a plain Enter (escape sequences like `\\u001b` allowed). For example `\\\\\\r` gives a line continuation in Claude Code. Empty = normal Enter."
         },
-        "groupterm.scrollbackReplayChars": {
+        "jadedterminal.scrollbackReplayChars": {
           "type": "number",
           "default": 2000000,
           "description": "How many characters of output to keep per terminal so the view can be rebuilt if it is closed and reopened."
         },
-        "groupterm.presets": {
+        "jadedterminal.presets": {
           "type": "array",
           "default": [],
           "scope": "application",
-          "markdownDescription": "Saved terminal layouts. Created from **Save Group as Preset** and opened from the layers button in the GroupTerm panel. Each terminal can have an optional `command` that runs when the preset opens.",
+          "markdownDescription": "Saved terminal layouts. Created from **Save Group as Preset** and opened from the layers button in the JadedTerminal panel. Each terminal can have an optional `command` that runs when the preset opens.",
           "items": {
             "type": "object",
             "required": [

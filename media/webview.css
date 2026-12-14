@@ -175,7 +175,7 @@ body:focus-within .term-row.active { background: var(--vscode-list-activeSelecti
 .drop-after { border-bottom-color: var(--vscode-focusBorder) !important; }
 .group.drop-into { background: var(--vscode-list-dropBackground); outline: 1px dashed var(--vscode-focusBorder); outline-offset: -1px; }
 
-/* ---- parked: GroupTerm lives in an editor tab, this view only points to it ---- */
+/* ---- parked: JadedTerminal lives in an editor tab, this view only points to it ---- */
 body.parked #root { display: none; }
 #parked { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px; text-align: center; opacity: .9; }
 #parked > div { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
@@ -188,6 +188,6 @@ body.parked #root { display: none; }
 #parked button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
 
 /* Agent (Claude Code / Codex) status */
-.agent-icon.agent-waiting { animation: groupterm-pulse 1.4s ease-in-out infinite; }
-@keyframes groupterm-pulse { 50% { opacity: .35; } }
+.agent-icon.agent-waiting { animation: jadedterminal-pulse 1.4s ease-in-out infinite; }
+@keyframes jadedterminal-pulse { 50% { opacity: .35; } }
 .term-row.agent-waiting .term-name { font-weight: 600; }
