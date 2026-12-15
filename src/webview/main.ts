@@ -385,14 +385,29 @@ function headerClicks(el: HTMLElement, key: string, toggle: () => void, rename: 
   });
 }
 
+/**
+ * Dragging uses mouse events, not HTML5 drag and drop: VS Code's webview wrapper calls
+ * preventDefault() on every `drag` event inside the webview, which cancels a native drag at once.
+ */
+let pressed: { kind: 'term' | 'split' | 'group' | 'root'; id: string; label: string; x: number; y: number } | undefined;
+let ghost: HTMLElement | undefined;
+let swallowClick = false;
+
 function startDrag(el: HTMLElement, kind: 'term' | 'split' | 'group' | 'root', id: string, label: string): void {
-  el.draggable = true;
-  el.addEventListener('dragstart', e => {
-    e.stopPropagation();
-    drag = { kind, id };
-    e.dataTransfer?.setData('text/plain', label);
-    if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; }
+  el.addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) { return; }
+    if ((e.target as HTMLElement).closest('.row-actions')) { return; }
+    pressed = { kind, id, label, x: e.clientX, y: e.clientY };
   });
+}
+
+function endDrag(): void {
+  drag = undefined;
+  pressed = undefined;
+  ghost?.remove();
+  ghost = undefined;
+  document.body.classList.remove('dragging');
+  clearDropMarks();
 }
 
 function renderList(): void {
@@ -632,13 +647,13 @@ type DropTarget =
   | { kind: 'root'; beforeRootId?: string; mark: HTMLElement; cls: string };
 
 /** Before/after the element depending on which half the pointer is in. */
-function half(e: DragEvent, el: HTMLElement): boolean {
+function half(e: MouseEvent, el: HTMLElement): boolean {
   const r = el.getBoundingClientRect();
   return e.clientY > r.top + r.height / 2;
 }
 
 /** 'before' | 'into' | 'after' using top quarter / middle / bottom quarter. */
-function zone(e: DragEvent, el: HTMLElement): 'before' | 'into' | 'after' {
+function zone(e: MouseEvent, el: HTMLElement): 'before' | 'into' | 'after' {
   const r = el.getBoundingClientRect();
   const y = (e.clientY - r.top) / r.height;
   return y < 0.25 ? 'before' : y > 0.75 ? 'after' : 'into';
@@ -651,9 +666,10 @@ function nextInGroup(groupId: string, id: string, skip: (x: string) => boolean):
   return after[0];
 }
 
-function dropTarget(e: DragEvent): DropTarget | undefined {
+function dropTarget(e: MouseEvent): DropTarget | undefined {
   if (!drag) { return undefined; }
-  const target = e.target as HTMLElement;
+  const target = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+  if (!target || !listEl.contains(target)) { return undefined; }
   const rootNode = target.closest<HTMLElement>('.root') ?? (listEl.lastElementChild as HTMLElement | null);
   if (!rootNode) { return undefined; }
   const rootId = rootNode.dataset.rootId!;
@@ -714,29 +730,47 @@ function dropTarget(e: DragEvent): DropTarget | undefined {
   return { kind: dragged.kind as 'term', groupId, mark: groupNode, cls: 'drop-into' };
 }
 
-listEl.addEventListener('dragover', e => {
+window.addEventListener('mousemove', e => {
+  if (pressed && !drag) {
+    if (!(e.buttons & 1)) { pressed = undefined; return; }
+    if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 5) { return; }
+    drag = { kind: pressed.kind, id: pressed.id };
+    ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.textContent = pressed.label;
+    document.body.appendChild(ghost);
+    document.body.classList.add('dragging');
+    window.getSelection()?.removeAllRanges();
+  }
+  if (!drag) { return; }
+  // The button was released outside the webview, where we never saw the mouseup.
+  if (!(e.buttons & 1)) { endDrag(); return; }
+  e.preventDefault();
+  if (ghost) { ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 8}px)`; }
   const t = dropTarget(e);
   clearDropMarks();
-  if (!t) { return; }
-  e.preventDefault();
-  if (e.dataTransfer) { e.dataTransfer.dropEffect = 'move'; }
-  t.mark.classList.add(t.cls);
+  t?.mark.classList.add(t.cls);
 });
-listEl.addEventListener('dragleave', e => {
-  if (!listEl.contains(e.relatedTarget as Node)) { clearDropMarks(); }
+window.addEventListener('mouseup', e => {
+  const d = drag;
+  const t = d && e.button === 0 ? dropTarget(e) : undefined;
+  if (d) {
+    // The mouseup also produces a click on the row or header it started on: don't select or toggle.
+    swallowClick = true;
+    setTimeout(() => { swallowClick = false; }, 0);
+  }
+  endDrag();
+  if (!d || !t) { return; }
+  if (d.kind === 'term' && t.kind === 'term') { post({ type: 'move', id: d.id, groupId: t.groupId, beforeId: t.beforeId, joinId: t.joinId }); }
+  if (d.kind === 'split' && (t.kind === 'term' || t.kind === 'split')) { post({ type: 'moveSplit', splitId: d.id, groupId: t.groupId, beforeId: t.beforeId }); }
+  if (t.kind === 'group' && d.kind === 'group') { post({ type: 'moveGroup', groupId: d.id, rootId: t.rootId, beforeGroupId: t.beforeGroupId }); }
+  if (t.kind === 'root' && d.kind === 'root') { post({ type: 'moveRoot', rootId: d.id, beforeRootId: t.beforeRootId }); }
 });
-listEl.addEventListener('drop', e => {
-  const t = dropTarget(e);
-  clearDropMarks();
-  if (!t || !drag) { return; }
-  e.preventDefault();
-  if (drag.kind === 'term' && t.kind === 'term') { post({ type: 'move', id: drag.id, groupId: t.groupId, beforeId: t.beforeId, joinId: t.joinId }); }
-  if (drag.kind === 'split' && (t.kind === 'term' || t.kind === 'split')) { post({ type: 'moveSplit', splitId: drag.id, groupId: t.groupId, beforeId: t.beforeId }); }
-  if (t.kind === 'group' && drag.kind === 'group') { post({ type: 'moveGroup', groupId: drag.id, rootId: t.rootId, beforeGroupId: t.beforeGroupId }); }
-  if (t.kind === 'root' && drag.kind === 'root') { post({ type: 'moveRoot', rootId: drag.id, beforeRootId: t.beforeRootId }); }
-  drag = undefined;
-});
-listEl.addEventListener('dragend', () => { drag = undefined; clearDropMarks(); });
+window.addEventListener('click', e => {
+  if (swallowClick) { swallowClick = false; e.stopPropagation(); e.preventDefault(); }
+}, true);
+window.addEventListener('keydown', e => { if (drag && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endDrag(); } }, true);
+window.addEventListener('blur', () => { if (drag || pressed) { endDrag(); } });
 listEl.addEventListener('dblclick', e => { if (e.target === listEl) { cmd('newTerminal'); } });
 
 // ---- toolbar above the list ----

@@ -173,6 +173,17 @@ body:focus-within .term-row.active { background: var(--vscode-list-activeSelecti
 /* drop indicators */
 .drop-before { border-top-color: var(--vscode-focusBorder) !important; }
 .drop-after { border-bottom-color: var(--vscode-focusBorder) !important; }
+body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+.drag-ghost {
+  position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none;
+  max-width: 240px; padding: 2px 8px; border-radius: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--vscode-list-activeSelectionBackground, #04395e);
+  color: var(--vscode-list-activeSelectionForeground, #fff);
+  border: 1px solid var(--vscode-focusBorder, #007fd4);
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .36));
+  opacity: .9;
+}
 .group.drop-into { background: var(--vscode-list-dropBackground); outline: 1px dashed var(--vscode-focusBorder); outline-offset: -1px; }
 
 /* ---- parked: JadedTerminal lives in an editor tab, this view only points to it ---- */
