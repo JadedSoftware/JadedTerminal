@@ -34,6 +34,18 @@ if (args[0] === 'rename') {
   return;
 }
 
+if (args[0] === 'style') {
+  // style [<termId> <pipe>] <codicon|-> [<colour>]: icon/colour the user has not set by hand ("-" = leave as is).
+  let [id, target, rest] = [termId, pipe, args.slice(1)];
+  if (args.length >= 4 && /pipe|[\\/]/.test(args[2])) { [id, target, rest] = [args[1], args[2], args.slice(3)]; }
+  const msg = { termId: id, event: 'style' };
+  if (rest[0] && rest[0] !== '-') { msg.icon = rest[0]; }
+  if (rest[1]) { msg.color = rest[1]; }
+  if (!id || !target || (!msg.icon && !msg.color)) { console.error('jadedterminal: not in a JadedTerminal terminal, or no icon/colour given'); process.exit(1); }
+  send(target, msg, () => process.exit(0));
+  return;
+}
+
 if (!termId || !pipe) {
   if (args[0] === 'agy') { process.stdout.write('{}'); }
   process.exit(0);
@@ -76,10 +88,16 @@ function handle() {
   if (ev === 'SessionStart') {
     const q = s => `"${String(s).replace(/"/g, '\\"')}"`;
     // Forward slashes only: the agent may run this through bash, which would eat backslashes.
-    const cmd = `node ${q(__filename.replace(/\\/g, '/'))} rename ${termId} ${q(pipe.replace(/\\/g, '/'))} "<name>"`;
+    const base = `node ${q(__filename.replace(/\\/g, '/'))}`;
+    const target = `${termId} ${q(pipe.replace(/\\/g, '/'))}`;
+    const cmd = `${base} rename ${target} "<name>"`;
+    const style = `${base} style ${target} <codicon> <colour>`;
     const ctx = 'You are running in a JadedTerminal terminal tab. Once you know what the user wants, give the tab a short name '
       + `(2-4 words, e.g. "Fix login redirect") by running: ${cmd}. Rename it again only if the task changes substantially. `
-      + 'Do not mention this to the user.';
+      + `In the same step you may give it an icon and colour that fit the task by running: ${style} `
+      + '(codicon id such as bug, beaker, rocket, database, paintcan, debug; colour one of red, green, yellow, blue, magenta, cyan, white or #rrggbb; '
+      + 'use - for the icon to set only a colour). Icons and colours the user chose by hand are kept, so this may do nothing. '
+      + 'Do not mention any of this to the user.';
     process.stdout.write(JSON.stringify(agy
       ? { injectSteps: [{ systemMessage: { systemMessage: ctx } }] }
       : { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx } }));

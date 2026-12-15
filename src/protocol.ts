@@ -16,6 +16,10 @@ export interface TermMeta {
   splitId?: string;
   /** The user named it by hand; agents (Claude Code, Codex) then leave the name alone. */
   userNamed?: boolean;
+  /** The user picked the icon by hand; agents may only set it while this is unset. */
+  userIcon?: boolean;
+  /** The user picked the colour by hand (or "no colour" on purpose); agents may only set it while this is unset. */
+  userColor?: boolean;
   /** Live state of a Claude Code / Codex session running in it, reported by their hooks. */
   agent?: AgentStatus;
   /** The last agent conversation started in it and not ended; reopened if the shell has to be restarted. */
@@ -52,6 +56,9 @@ export interface PresetTerminal {
   color?: string;
   profile?: string;
   command?: string;
+  /** Icon / colour were picked by hand, so agents leave them alone after the preset opens. */
+  userIcon?: boolean;
+  userColor?: boolean;
   /** Terminals sharing the same key form one split. */
   split?: string;
   splitName?: string;
@@ -129,7 +136,7 @@ export type FromWebview =
   | { type: 'input'; id: string; data: string }
   | { type: 'resize'; id: string; cols: number; rows: number }
   | { type: 'select'; id: string }
-  | { type: 'command'; command: string; arg?: { termId?: string; groupId?: string; rootId?: string; splitId?: string } }
+  | { type: 'command'; command: string; arg?: { termId?: string; termIds?: string[]; groupId?: string; rootId?: string; splitId?: string } }
   | { type: 'move'; id: string; groupId: string; beforeId?: string; joinId?: string }
   | { type: 'moveSplit'; splitId: string; groupId: string; beforeId?: string }
   | { type: 'toggleSplit'; splitId: string }

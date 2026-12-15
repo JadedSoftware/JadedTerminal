@@ -202,3 +202,11 @@ body.parked #root { display: none; }
 .agent-icon.agent-waiting { animation: jadedterminal-pulse 1.4s ease-in-out infinite; }
 @keyframes jadedterminal-pulse { 50% { opacity: .35; } }
 .term-row.agent-waiting .term-name { font-weight: 600; }
+/* Terminal icon + status icon side by side */
+.term-icons { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.term-icons .agent-icon { font-size: 12px; }
+.term-icons .agent-idle { font-size: 8px; opacity: .7; }
+
+/* Ctrl/Shift multi-selection in the list */
+.term-row.selected { background: var(--vscode-list-inactiveSelectionBackground); outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder)); outline-offset: -1px; }
+body:focus-within .term-row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground, inherit); }

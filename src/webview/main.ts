@@ -294,7 +294,44 @@ function isDoubleClick(key: string): boolean {
 }
 let toggleTimer: ReturnType<typeof setTimeout> | undefined;
 
-const cmd = (command: string, arg?: { termId?: string; groupId?: string; rootId?: string; splitId?: string }) => post({ type: 'command', command, arg });
+const cmd = (command: string, arg?: { termId?: string; termIds?: string[]; groupId?: string; rootId?: string; splitId?: string }) => post({ type: 'command', command, arg });
+
+// ---- multi-select (Ctrl/Shift+click in the list) ----
+// Local to this view; the extension only sees it through the right-click menu's context (termIds).
+const selected = new Set<string>();
+let selAnchor: string | undefined;
+
+/** Terminal ids in the order their rows appear in the list right now. */
+function rowOrder(): string[] {
+  return [...listEl.querySelectorAll<HTMLElement>('.term-row')].map(r => r.dataset.termId!).filter(Boolean);
+}
+
+function clearSelection(): void {
+  if (!selected.size) { return; }
+  selected.clear();
+  renderList();
+}
+
+/** Ctrl toggles one row, Shift selects a range from the last clicked row. The active terminal seeds the selection. */
+function selectClick(id: string, e: MouseEvent): void {
+  if (!selected.size && layout.activeId && layout.terms[layout.activeId]) { selected.add(layout.activeId); }
+  if (e.shiftKey) {
+    const order = rowOrder();
+    const from = order.indexOf(selAnchor ?? layout.activeId ?? id);
+    const to = order.indexOf(id);
+    if (!(e.ctrlKey || e.metaKey)) { selected.clear(); }
+    if (from < 0 || to < 0) { selected.add(id); }
+    else { for (let i = Math.min(from, to); i <= Math.max(from, to); i++) { selected.add(order[i]); } }
+  } else {
+    if (selected.has(id)) { selected.delete(id); } else { selected.add(id); }
+    selAnchor = id;
+  }
+  renderList();
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && selected.size && !(e.target as HTMLElement)?.closest?.('.xterm')) { clearSelection(); }
+});
 
 function activeMeta(): TermMeta | undefined {
   return layout.activeId ? layout.terms[layout.activeId] : undefined;
@@ -509,6 +546,8 @@ function groupEl(g: Group): HTMLElement {
   actions.className = 'row-actions';
   actions.append(
     button('add', 'New Terminal in Group', () => cmd('newTerminalInGroup', { groupId: g.id })),
+    button('smiley', 'Change Icon of All Terminals in Group', () => cmd('changeGroupIcon', { groupId: g.id })),
+    button('symbol-color', 'Change Colour of All Terminals in Group', () => cmd('changeGroupColor', { groupId: g.id })),
     button('edit', 'Rename Group', () => cmd('renameGroup', { groupId: g.id })),
     button('close', 'Delete Group', () => cmd('deleteGroup', { groupId: g.id })),
   );
@@ -590,17 +629,26 @@ const AGENT_ICON: Record<string, { icon: string; color: string; spin?: boolean; 
   busy: { icon: 'loading', color: 'var(--vscode-progressBar-background, var(--vscode-focusBorder))', spin: true, label: 'working' },
   waiting: { icon: 'bell-dot', color: 'var(--vscode-editorWarning-foreground, #cca700)', label: 'needs your input' },
   done: { icon: 'pass-filled', color: 'var(--vscode-testing-iconPassed, #73c991)', label: 'finished' },
+  idle: { icon: 'circle-filled', color: 'var(--vscode-descriptionForeground, #8b8b8b)', label: 'idle' },
 };
 
-/** The terminal's icon, or its agent's status (spinner / bell / tick) while Claude Code or Codex is active in it. */
+/**
+ * The terminal's own icon, followed by its agent's status (spinner / bell / tick / dot) while
+ * Claude Code or Codex runs in it. The status never replaces the icon.
+ */
 function termIcon(t: TermMeta, color?: string): HTMLElement {
+  const wrap = document.createElement('span');
+  wrap.className = 'term-icons';
+  wrap.appendChild(codicon(t.icon, color));
   const s = t.agent && AGENT_ICON[t.agent.state];
-  if (!s) { return codicon(t.icon, color); }
-  const i = codicon(s.icon, s.color);
-  i.classList.add('agent-icon', `agent-${t.agent!.state}`);
-  if (s.spin) { i.classList.add('codicon-modifier-spin'); }
-  i.title = `${t.agent!.name}: ${s.label}`;
-  return i;
+  if (s) {
+    const i = codicon(s.icon, s.color);
+    i.classList.add('agent-icon', `agent-${t.agent!.state}`);
+    if (s.spin) { i.classList.add('codicon-modifier-spin'); }
+    i.title = `${t.agent!.name}: ${s.label}`;
+    wrap.appendChild(i);
+  }
+  return wrap;
 }
 
 /** Terminals in the group whose agent is waiting for the user. */
@@ -613,7 +661,13 @@ function termRow(t: TermMeta): HTMLElement {
   const shown = visibleIds();
   row.className = 'term-row' + (t.id === layout.activeId ? ' active' : shown.includes(t.id) ? ' shown' : '');
   row.dataset.termId = t.id;
-  row.dataset.vscodeContext = JSON.stringify({ webviewSection: 'terminal', termId: t.id, preventDefaultContextMenuItems: true });
+  // Right-clicking a selected row acts on the whole selection; any other row acts on itself only.
+  const multi = selected.size > 1 && selected.has(t.id);
+  if (multi) { row.classList.add('selected'); }
+  row.dataset.vscodeContext = JSON.stringify({
+    webviewSection: 'terminal', termId: t.id, preventDefaultContextMenuItems: true,
+    ...(multi ? { termIds: [...selected] } : {}),
+  });
   const color = colorCss(t.color);
   if (color) { row.style.setProperty('--row-color', color); row.classList.add('colored'); }
   row.appendChild(termIcon(t, color || undefined));
@@ -631,8 +685,11 @@ function termRow(t: TermMeta): HTMLElement {
     button('trash', 'Kill Terminal', () => cmd('kill', { termId: t.id })),
   );
   row.appendChild(actions);
-  row.addEventListener('click', () => {
+  row.addEventListener('click', e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) { selectClick(t.id, e); return; }
     if (isDoubleClick(`t:${t.id}`)) { cmd('rename', { termId: t.id }); return; }
+    selAnchor = t.id;
+    clearSelection();
     if (layout.activeId !== t.id) { post({ type: 'select', id: t.id }); }
     views.get(t.id)?.term.focus();
   });
@@ -836,6 +893,7 @@ document.querySelectorAll<HTMLElement>('[data-action]').forEach(b =>
 function applyLayout(next: Layout): void {
   layout = next;
   for (const id of [...views.keys()]) { if (!layout.terms[id]) { disposeView(id); } }
+  for (const id of [...selected]) { if (!layout.terms[id]) { selected.delete(id); } }
   for (const id of Object.keys(layout.terms)) { if (!views.has(id)) { createView(id); } }
   emptyEl.classList.toggle('hidden', Object.keys(layout.terms).length > 0);
   renderPanes();

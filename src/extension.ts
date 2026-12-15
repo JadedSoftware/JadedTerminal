@@ -254,6 +254,18 @@ const COLORS: { label: string; id?: string }[] = [
   { label: 'Black', id: 'terminal.ansiBlack' },
 ];
 
+/**
+ * Colour an agent asked for: a name from COLORS ("red"), a theme id ("terminal.ansiRed") or hex.
+ * "" means none (clear it); undefined means not understood (ignore).
+ */
+function agentColor(raw: string): string | undefined {
+  const v = raw.trim();
+  if (/^(none|default|clear)$/i.test(v)) { return ''; }
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) { return v; }
+  const byName = COLORS.find(c => c.id && (c.label.toLowerCase() === v.toLowerCase() || c.id.toLowerCase() === v.toLowerCase()));
+  return byName?.id;
+}
+
 function uid(prefix: string): string {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -733,6 +745,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   newTerminal(opts: {
     groupId?: string; profile?: ResolvedProfile; cwd?: string; name?: string; exactName?: boolean;
     icon?: string; color?: string; command?: string; reveal?: boolean; splitId?: string;
+    userIcon?: boolean; userColor?: boolean;
   } = {}): string | undefined {
     const profile = opts.profile ?? defaultProfile();
     if (!profile) { void vscode.window.showErrorMessage('JadedTerminal: no shell profile found.'); return undefined; }
@@ -752,6 +765,9 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       command: opts.command,
       splitId: opts.splitId,
     };
+    // Always explicit, so normalize() can tell these apart from terminals saved before the flags existed.
+    meta.userIcon = !!opts.userIcon;
+    meta.userColor = !!opts.userColor;
     if (!this.spawn(id, profile, cwd, opts.command)) { return undefined; }
     this.layout.terms[id] = meta;
     group.termIds.push(id);
@@ -776,7 +792,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     this.layout.splits[sid].collapsed = false;
     const profile = (t.profile && getProfiles()[t.profile]) || defaultProfile();
-    this.newTerminal({ groupId: g.id, profile, cwd: t.cwd, color: t.color, splitId: sid });
+    this.newTerminal({ groupId: g.id, profile, cwd: t.cwd, color: t.color, userColor: t.userColor, splitId: sid });
   }
 
   private splitArg(arg: unknown): Split | undefined {
@@ -807,6 +823,8 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         if (t.color) { pt.color = t.color; }
         if (t.profile) { pt.profile = t.profile; }
         if (t.command) { pt.command = t.command; }
+        if (t.userIcon) { pt.userIcon = true; }
+        if (t.userColor) { pt.userColor = true; }
         if (t.splitId && this.layout.splits[t.splitId]) { pt.split = t.splitId; pt.splitName = this.layout.splits[t.splitId].name; }
         return pt;
       }),
@@ -863,6 +881,9 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         this.newTerminal({
           groupId: g.id, profile, cwd: t.cwd, name: t.name, exactName: true,
           icon: t.icon, color: t.color, command: t.command, reveal: false, splitId,
+          // Presets saved before these flags existed: a colour, or an icon other than the profile's, was picked by hand.
+          userIcon: t.userIcon ?? (!!t.icon && t.icon !== profile.icon),
+          userColor: t.userColor ?? !!t.color,
         });
         firstId ??= this.layout.activeId;
       }
@@ -939,6 +960,15 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         g.rootId = root.id;
       }
     }
+    // Terminals saved before userIcon/userColor existed: only the user could set a colour or a non-profile icon then.
+    let profiles: Record<string, ResolvedProfile> | undefined;
+    for (const t of Object.values(l.terms ?? {})) {
+      if (t.userColor === undefined) { t.userColor = !!t.color; }
+      if (t.userIcon === undefined) {
+        profiles ??= getProfiles();
+        t.userIcon = !!t.icon && t.icon !== ((t.profile && profiles[t.profile]?.icon) ?? 'terminal');
+      }
+    }
   }
 
   private addRoot(name: string): Root {
@@ -997,13 +1027,13 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     return [...this.hosts].some(h => h.activeId === id && (h.view?.visible || h.panel?.visible) && !this.isParked(h));
   }
 
-  private onAgentEvent(m: { termId?: string; agent?: string; event?: string; kind?: string; name?: string; session?: string; cwd?: string }): void {
+  private onAgentEvent(m: { termId?: string; agent?: string; event?: string; kind?: string; name?: string; session?: string; cwd?: string; icon?: unknown; color?: unknown }): void {
     const t = m.termId ? this.layout.terms[m.termId] : undefined;
     if (!t) { return; }
     // Remember the conversation so a restarted shell can reopen it; forget it once it ends.
     if (m.event === 'SessionEnd') {
       if (t.resume) { delete t.resume; this.save(); }
-    } else if (m.event && m.event !== 'rename' && typeof m.session === 'string' && m.session && m.agent) {
+    } else if (m.event && m.event !== 'rename' && m.event !== 'style' && typeof m.session === 'string' && m.session && m.agent) {
       // Resuming is per directory, so keep the directory the session was first seen in; a later
       // event may report wherever the agent has cd'd to since.
       const same = t.resume?.session === m.session && t.resume.agent === m.agent;
@@ -1018,6 +1048,19 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!name || t.userNamed || t.name === name) { return; }
       t.name = name;
       this.pushState();
+      return;
+    }
+    if (m.event === 'style') {
+      // Agents may fill in an icon / colour the user left blank, never one the user picked.
+      let changed = false;
+      const icon = typeof m.icon === 'string' ? m.icon.trim().replace(/^\$\(|\)$/g, '') : '';
+      if (icon && !t.userIcon && t.icon !== icon && this.codiconList().includes(icon)) { t.icon = icon; changed = true; }
+      const color = typeof m.color === 'string' ? agentColor(m.color) : undefined;
+      if (color !== undefined && !t.userColor && t.color !== (color || undefined)) {
+        if (color) { t.color = color; } else { delete t.color; }
+        changed = true;
+      }
+      if (changed) { this.pushState(); }
       return;
     }
     let state: AgentState | undefined | null;
@@ -1052,7 +1095,15 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       next = g.termIds[Math.min(idx, g.termIds.length - 1)];
     }
     delete this.layout.terms[id];
-    const fallback = next ?? this.layout.groups.flatMap(x => x.termIds)[0];
+    // Stay in the same group; only if it is now empty, go to the nearest group in the same layout, then anywhere.
+    let fallback = next;
+    if (!fallback && g) {
+      const gs = this.layout.groups;
+      const at = gs.indexOf(g);
+      const near = [...gs.slice(at + 1), ...gs.slice(0, at).reverse()];
+      fallback = near.find(x => x.rootId === g.rootId && x.termIds.length)?.termIds[0];
+    }
+    fallback ??= this.layout.groups.flatMap(x => x.termIds)[0];
     if (this.layout.activeId === id) { this.layout.activeId = fallback; }
     for (const h of this.hosts) { if (h.activeId === id) { h.activeId = fallback; } }
     this.pushState();
@@ -1138,6 +1189,77 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   private termArg(arg: unknown): string | undefined {
     const id = (arg as { termId?: string } | undefined)?.termId ?? this.layout.activeId;
     return id && this.layout.terms[id] ? id : undefined;
+  }
+
+  /** Every terminal a command targets: a multi-selection ({termIds}), then a single {termId}, then the active one. */
+  private termsArg(arg: unknown): string[] {
+    const ids = (arg as { termIds?: unknown } | undefined)?.termIds;
+    if (Array.isArray(ids)) {
+      const live = ids.filter((x): x is string => typeof x === 'string' && !!this.layout.terms[x]);
+      if (live.length) { return live; }
+    }
+    const one = this.termArg(arg);
+    return one ? [one] : [];
+  }
+
+  /** Codicon names for the icon picker and for checking icons agents ask for. */
+  private codiconList(): string[] {
+    if (!this.codicons) {
+      try {
+        this.codicons = JSON.parse(fs.readFileSync(path.join(this.ctx.extensionPath, 'dist', 'codicons.json'), 'utf8')) as string[];
+      } catch { this.codicons = []; }
+    }
+    return this.codicons;
+  }
+
+  /** Colour picker shared by single, multi-select and whole-group changes. undefined = cancelled; null = reset to blank. */
+  private async pickColor(current: string | undefined, placeHolder: string): Promise<{ color?: string; manual: boolean } | undefined> {
+    const items = [
+      ...COLORS.map(c => ({ label: c.label, id: c.id, reset: false })),
+      { label: 'Custom hex colour...', id: '#', reset: false },
+      { label: 'Reset (no colour, let Claude/Codex pick)', id: undefined, reset: true },
+    ];
+    const pick = await vscode.window.showQuickPick(items, { placeHolder });
+    if (!pick) { return undefined; }
+    if (pick.reset) { return { color: undefined, manual: false }; }
+    let color = pick.id;
+    if (color === '#') {
+      color = await vscode.window.showInputBox({
+        prompt: 'Hex colour, e.g. #ff8800',
+        value: current?.startsWith('#') ? current : '#',
+        validateInput: v => /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? undefined : 'Use #rgb or #rrggbb',
+      });
+      if (!color) { return undefined; }
+    }
+    return { color, manual: true };
+  }
+
+  /** Icon picker shared by single, multi-select and whole-group changes. */
+  private async pickIcon(current: string | undefined, placeHolder: string): Promise<{ icon?: string; manual: boolean } | undefined> {
+    const reset = { label: '$(discard) Reset (profile icon, let Claude/Codex pick)', icon: undefined as string | undefined, reset: true };
+    const items = [reset, ...this.codiconList().map(n => ({ label: `$(${n}) ${n}`, icon: n as string | undefined, reset: false, picked: n === current }))];
+    const pick = await vscode.window.showQuickPick(items, { placeHolder });
+    if (!pick) { return undefined; }
+    return pick.reset ? { manual: false } : { icon: pick.icon, manual: true };
+  }
+
+  private applyColor(ids: string[], r: { color?: string; manual: boolean }): void {
+    for (const id of ids) {
+      const t = this.layout.terms[id]; if (!t) { continue; }
+      if (r.color) { t.color = r.color; } else { delete t.color; }
+      t.userColor = r.manual;
+    }
+    this.pushState();
+  }
+
+  private applyIcon(ids: string[], r: { icon?: string; manual: boolean }): void {
+    const profiles = r.icon ? {} : getProfiles();
+    for (const id of ids) {
+      const t = this.layout.terms[id]; if (!t) { continue; }
+      t.icon = r.icon ?? (t.profile && profiles[t.profile]?.icon) ?? 'terminal';
+      t.userIcon = r.manual;
+    }
+    this.pushState();
   }
 
   private rootArg(arg: unknown): Root | undefined {
@@ -1258,36 +1380,30 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       else { t.name = path.basename(t.cwd) || t.profile || t.name; t.userNamed = false; }
       this.pushState();
     });
+    const plural = (ids: string[]) => ids.length === 1 ? 'Terminal' : `${ids.length} terminals`;
     reg('changeColor', async arg => {
-      const id = this.termArg(arg); if (!id) { return; }
-      const items = [...COLORS.map(c => ({ label: c.label, id: c.id })), { label: 'Custom hex colour...', id: '#' }];
-      const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Terminal colour (used for its border)' });
-      if (!pick || !this.layout.terms[id]) { return; }
-      let color = pick.id;
-      if (color === '#') {
-        color = await vscode.window.showInputBox({
-          prompt: 'Hex colour, e.g. #ff8800',
-          value: this.layout.terms[id].color?.startsWith('#') ? this.layout.terms[id].color : '#',
-          validateInput: v => /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? undefined : 'Use #rgb or #rrggbb',
-        });
-        if (!color) { return; }
-      }
-      this.layout.terms[id].color = color;
-      this.pushState();
+      const ids = this.termsArg(arg); if (!ids.length) { return; }
+      const r = await this.pickColor(this.layout.terms[ids[0]]?.color, `${plural(ids)} colour (used for the border)`);
+      if (r) { this.applyColor(ids, r); }
     });
     reg('changeIcon', async arg => {
-      const id = this.termArg(arg); if (!id) { return; }
-      if (!this.codicons) {
-        const file = vscode.Uri.joinPath(this.ctx.extensionUri, 'dist', 'codicons.json');
-        this.codicons = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(file)).toString('utf8')) as string[];
-      }
-      const current = this.layout.terms[id]?.icon;
-      const items = this.codicons.map(n => ({ label: `$(${n}) ${n}`, icon: n, picked: n === current }));
-      const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Terminal icon', matchOnDescription: true });
-      if (pick && this.layout.terms[id]) { this.layout.terms[id].icon = pick.icon; this.pushState(); }
+      const ids = this.termsArg(arg); if (!ids.length) { return; }
+      const r = await this.pickIcon(this.layout.terms[ids[0]]?.icon, `${plural(ids)} icon`);
+      if (r) { this.applyIcon(ids, r); }
+    });
+    reg('changeGroupColor', async arg => {
+      const g = this.groupArg(arg); if (!g?.termIds.length) { return; }
+      const r = await this.pickColor(undefined, `Colour for all ${g.termIds.length} terminal(s) in "${g.name}"`);
+      if (r) { this.applyColor([...g.termIds], r); }
+    });
+    reg('changeGroupIcon', async arg => {
+      const g = this.groupArg(arg); if (!g?.termIds.length) { return; }
+      const r = await this.pickIcon(undefined, `Icon for all ${g.termIds.length} terminal(s) in "${g.name}"`);
+      if (r) { this.applyIcon([...g.termIds], r); }
     });
     reg('moveToGroup', async arg => {
-      const id = this.termArg(arg); if (!id) { return; }
+      const ids = this.termsArg(arg); if (!ids.length) { return; }
+      const id = ids[0];
       const current = this.groupOf(id);
       const items: (vscode.QuickPickItem & { gid?: string })[] = [
         ...this.layout.groups.filter(g => g !== current).map(g => ({ label: `$(folder) ${g.name}`, description: this.rootOfGroup(g)?.name, gid: g.id })),
@@ -1301,12 +1417,13 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         if (!name) { return; }
         gid = this.addGroup(name, current?.rootId).id;
       }
-      this.move(id, gid);
+      for (const x of ids) { this.move(x, gid); }
     });
     reg('kill', arg => {
-      const id = this.termArg(arg); if (!id) { return; }
-      if (this.sessions.delete(id)) { this.send({ t: 'kill', id }); }
-      this.removeTerm(id);
+      for (const id of this.termsArg(arg)) {
+        if (this.sessions.delete(id)) { this.send({ t: 'kill', id }); }
+        this.removeTerm(id);
+      }
     });
     reg('clear', arg => {
       const id = this.termArg(arg);

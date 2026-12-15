@@ -2,7 +2,7 @@
   "name": "jadedterminal",
   "displayName": "JadedTerminal",
   "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "jadedsoftware",
   "license": "MIT",
   "repository": {
@@ -85,6 +85,18 @@
       {
         "command": "jadedterminal.changeIcon",
         "title": "Change Terminal Icon...",
+        "category": "JadedTerminal",
+        "icon": "$(smiley)"
+      },
+      {
+        "command": "jadedterminal.changeGroupColor",
+        "title": "Change Colour of All Terminals in Group...",
+        "category": "JadedTerminal",
+        "icon": "$(symbol-color)"
+      },
+      {
+        "command": "jadedterminal.changeGroupIcon",
+        "title": "Change Icon of All Terminals in Group...",
         "category": "JadedTerminal",
         "icon": "$(smiley)"
       },
@@ -302,6 +314,16 @@
           "command": "jadedterminal.renameGroup",
           "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'group'",
           "group": "2_edit@1"
+        },
+        {
+          "command": "jadedterminal.changeGroupIcon",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'group'",
+          "group": "2_edit@3"
+        },
+        {
+          "command": "jadedterminal.changeGroupColor",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'group'",
+          "group": "2_edit@4"
         },
         {
           "command": "jadedterminal.deleteGroup",
