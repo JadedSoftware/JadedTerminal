@@ -1,0 +1,77 @@
+# Every push to main builds and packages the extension.
+# When package.json's version has no v<version> tag yet, it also publishes:
+#   - VS Code Marketplace, if the VSCE_PAT secret is set
+#   - Open VSX, if the OVSX_PAT secret is set
+#   - a GitHub release v<version> with the .vsix attached (this creates the tag)
+# So to ship: bump "version" in package.json and push.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run package
+
+      - name: Read version
+        id: meta
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "vsix=jadedterminal-$v.vsix" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jadedterminal-${{ steps.meta.outputs.version }}
+          path: ${{ steps.meta.outputs.vsix }}
+
+      - name: Is this version new?
+        id: check
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.meta.outputs.version }}" > /dev/null; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "v${{ steps.meta.outputs.version }} is already released; bump the version in package.json to publish."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to VS Code Marketplace
+        if: steps.check.outputs.new == 'true' && env.VSCE_PAT != ''
+        run: npx vsce publish --packagePath "${{ steps.meta.outputs.vsix }}" --skip-duplicate
+
+      - name: Publish to Open VSX
+        if: steps.check.outputs.new == 'true' && env.OVSX_PAT != ''
+        run: npx --yes ovsx publish "${{ steps.meta.outputs.vsix }}" --pat "$OVSX_PAT" --skip-duplicate
+
+      - name: Create GitHub release
+        if: steps.check.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.vsix }}" \
+            --target "$GITHUB_SHA" --title "v${{ steps.meta.outputs.version }}" --generate-notes
