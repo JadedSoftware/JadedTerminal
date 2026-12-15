@@ -59,15 +59,51 @@ function onPath(exe: string): string | undefined {
   for (const d of dirs) {
     if (!d) { continue; }
     const p = path.join(d, exe);
-    try { if (fs.statSync(p).isFile()) { return p; } } catch { /* not here */ }
+    if (isExecutable(p)) { return p; }
   }
   return undefined;
+}
+
+/** True for a file, or for a Windows app execution alias (e.g. the Store's pwsh.exe in
+ *  %LOCALAPPDATA%\Microsoft\WindowsApps), which stat() refuses with EACCES but CreateProcess runs. */
+function isExecutable(p: string): boolean {
+  try { return fs.statSync(p).isFile(); } catch { /* maybe an alias */ }
+  try { return process.platform === 'win32' && fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+}
+
+/** The newest PowerShell 7+ (pwsh.exe): Program Files installs (highest version, previews last),
+ *  then PATH, which also finds the Microsoft Store install through its app execution alias. */
+function findPwsh(): string | undefined {
+  const installs: { v: number[]; preview: boolean; p: string }[] = [];
+  for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramW6432]) {
+    if (!root) { continue; }
+    const dir = path.join(root, 'PowerShell');
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const n of names) {
+      const m = /^(\d+(?:\.\d+)*)(-preview)?$/i.exec(n);
+      const p = path.join(dir, n, 'pwsh.exe');
+      if (m && isExecutable(p)) { installs.push({ v: m[1].split('.').map(Number), preview: !!m[2], p }); }
+    }
+  }
+  installs.sort((a, b) => {
+    if (a.preview !== b.preview) { return a.preview ? 1 : -1; }
+    for (let i = 0; i < Math.max(a.v.length, b.v.length); i++) {
+      const d = (b.v[i] ?? 0) - (a.v[i] ?? 0);
+      if (d) { return d; }
+    }
+    return 0;
+  });
+  const local = process.env.LOCALAPPDATA;
+  return installs[0]?.p
+    ?? onPath('pwsh.exe')
+    ?? (local ? firstExisting([path.join(local, 'Microsoft', 'WindowsApps', 'pwsh.exe')]) : undefined);
 }
 
 function firstExisting(paths: (string | undefined)[]): string | undefined {
   for (const p of paths) {
     if (!p) { continue; }
-    if (path.isAbsolute(p)) { if (fs.existsSync(p)) { return p; } }
+    if (path.isAbsolute(p)) { if (isExecutable(p)) { return p; } }
     else { const found = onPath(p); if (found) { return found; } }
   }
   return undefined;
@@ -77,7 +113,7 @@ function builtinProfiles(): Record<string, ResolvedProfile> {
   const out: Record<string, ResolvedProfile> = {};
   if (process.platform === 'win32') {
     const sys = process.env.SystemRoot ?? 'C:\\WINDOWS';
-    const pwsh = firstExisting(['pwsh.exe', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe']);
+    const pwsh = findPwsh();
     const winps = `${sys}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
     out['PowerShell'] = { name: 'PowerShell', path: pwsh ?? winps, args: [], icon: 'terminal-powershell' };
     if (pwsh) { out['Windows PowerShell'] = { name: 'Windows PowerShell', path: winps, args: [], icon: 'terminal-powershell' }; }
