@@ -23,7 +23,7 @@ export interface TermMeta {
 }
 
 export interface AgentResume {
-  /** "claude" or "codex". */
+  /** "claude", "codex" or "agy" (Antigravity CLI). */
   agent: string;
   session: string;
   /** Where the agent was running; resuming is per directory. */

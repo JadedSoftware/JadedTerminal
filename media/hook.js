@@ -2,7 +2,8 @@
 // JadedTerminal agent hook. Installed by the JadedTerminal extension to ~/.jadedterminal/hook.js and called from
 // Claude Code (~/.claude/settings.json) and Codex (~/.codex/hooks.json) hooks:
 //
-//   node hook.js claude|codex          hook event; the payload JSON arrives on stdin
+//   node hook.js claude|codex|agy      hook event; the payload JSON arrives on stdin
+//                                      (agy = Antigravity CLI, configured in ~/.gemini/config/hooks.json)
 //   node hook.js rename <name>         rename this terminal's tab (env vars must be set)
 //   node hook.js rename <termId> <pipe> <name>   same, with the target spelled out
 //
@@ -33,7 +34,10 @@ if (args[0] === 'rename') {
   return;
 }
 
-if (!termId || !pipe) { process.exit(0); }
+if (!termId || !pipe) {
+  if (args[0] === 'agy') { process.stdout.write('{}'); }
+  process.exit(0);
+}
 const agent = args[0] || 'agent';
 let input = '';
 const stdinTimer = setTimeout(handle, 2000);
@@ -49,8 +53,22 @@ function handle() {
   clearTimeout(stdinTimer);
   let p = {};
   try { p = JSON.parse(input || '{}'); } catch { /* not JSON */ }
-  const ev = String(p.hook_event_name || '');
-  const msg = { termId, agent, event: ev, session: p.session_id, cwd: p.cwd };
+  // Antigravity (agy) sends camelCase fields and has its own events; map them onto Claude's.
+  const agy = agent === 'agy';
+  let ev = String(p.hook_event_name || p.hookEventName || '');
+  if (agy) {
+    // agy parses hook output strictly and wants a JSON object from every hook.
+    const reply = ev === 'SessionStart' ? undefined : '{}';
+    if (ev === 'PreInvocation') {
+      // Runs before every model call of a turn; only the first one means a new prompt.
+      if (Number(p.invocationNum || 0) !== 0) { process.stdout.write(reply); process.exit(0); }
+      ev = 'UserPromptSubmit';
+    } else if (ev === 'Stop' && p.terminationReason === 'USER_CANCELED') {
+      ev = 'Interrupt';
+    }
+    if (reply) { process.stdout.write(reply); }
+  }
+  const msg = { termId, agent, event: ev, session: p.session_id || p.conversationId, cwd: p.cwd };
   if (ev === 'Notification') {
     msg.kind = p.notification_type || (/permission|approv/i.test(String(p.message || '')) ? 'permission_prompt' : '');
     msg.message = p.message;
@@ -62,7 +80,9 @@ function handle() {
     const ctx = 'You are running in a JadedTerminal terminal tab. Once you know what the user wants, give the tab a short name '
       + `(2-4 words, e.g. "Fix login redirect") by running: ${cmd}. Rename it again only if the task changes substantially. `
       + 'Do not mention this to the user.';
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx } }));
+    process.stdout.write(JSON.stringify(agy
+      ? { injectSteps: [{ systemMessage: { systemMessage: ctx } }] }
+      : { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctx } }));
   }
   send(pipe, msg, () => process.exit(0));
 }

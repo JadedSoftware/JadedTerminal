@@ -42,6 +42,7 @@ function resumeCommand(r: AgentResume): string | undefined {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(r.session)) { return undefined; }
   if (r.agent === 'claude') { return `claude --resume ${r.session}`; }
   if (r.agent === 'codex') { return `codex resume ${r.session}`; }
+  if (r.agent === 'agy') { return `agy --conversation ${r.session}`; }
   return undefined;
 }
 
