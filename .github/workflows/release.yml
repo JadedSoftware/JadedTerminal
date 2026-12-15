@@ -1,8 +1,9 @@
 # Every push to main builds and packages the extension.
-# When package.json's version has no v<version> tag yet, it also publishes:
+# On main it publishes (re-runs are harmless: --skip-duplicate):
 #   - VS Code Marketplace, if the VSCE_PAT secret is set
 #   - Open VSX, if the OVSX_PAT secret is set
-#   - a GitHub release v<version> with the .vsix attached (this creates the tag)
+#   - a GitHub release v<version> with the .vsix, only when that tag does not exist yet
+# Added a store token later? Run the workflow by hand (Actions > Run workflow) to catch up.
 # So to ship: bump "version" in package.json and push.
 name: Build and release
 
@@ -61,11 +62,11 @@ jobs:
           fi
 
       - name: Publish to VS Code Marketplace
-        if: steps.check.outputs.new == 'true' && env.VSCE_PAT != ''
+        if: steps.check.outcome == 'success' && env.VSCE_PAT != ''
         run: npx vsce publish --packagePath "${{ steps.meta.outputs.vsix }}" --skip-duplicate
 
       - name: Publish to Open VSX
-        if: steps.check.outputs.new == 'true' && env.OVSX_PAT != ''
+        if: steps.check.outcome == 'success' && env.OVSX_PAT != ''
         run: npx --yes ovsx publish "${{ steps.meta.outputs.vsix }}" --pat "$OVSX_PAT" --skip-duplicate
 
       - name: Create GitHub release
