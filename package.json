@@ -4,8 +4,11 @@
   "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
   "version": "0.1.0",
   "publisher": "jadedsoftware",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JadedSoftware/JadedTerminal.git"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
