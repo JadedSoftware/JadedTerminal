@@ -34,13 +34,18 @@ export interface AgentResume {
   cwd?: string;
 }
 
-/** background: the turn ended but background shells / subagents it started are still running. */
-export type AgentState = 'idle' | 'busy' | 'background' | 'waiting' | 'done';
+/**
+ * What the agent is doing. background: the turn ended but background shells / subagents it started
+ * are still running. ('waiting' is only found in layouts saved by older versions: read it as busy + waiting.)
+ */
+export type AgentState = 'idle' | 'busy' | 'background' | 'done' | 'waiting';
 
 export interface AgentStatus {
   /** "claude", "codex", ... */
   name: string;
   state: AgentState;
+  /** It asked for the user (a permission prompt or question), on top of whatever it is doing. */
+  waiting?: boolean;
 }
 
 /** Terminals shown side by side. Members are contiguous in their group's termIds. */

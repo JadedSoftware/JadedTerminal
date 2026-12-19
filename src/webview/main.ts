@@ -479,7 +479,7 @@ function rootEl(r: Root): HTMLElement {
   count.textContent = String(termCount);
   const waiting = waitingCount(groups.flatMap(g => g.termIds));
   if (waiting && r.collapsed) {
-    const bell = codicon('bell-dot', AGENT_ICON.waiting.color);
+    const bell = codicon(WAITING_ICON.icon, WAITING_ICON.color);
     bell.classList.add('agent-icon', 'agent-waiting');
     bell.title = `${waiting} terminal${waiting === 1 ? '' : 's'} waiting for your input`;
     header.appendChild(bell);
@@ -534,7 +534,7 @@ function groupEl(g: Group): HTMLElement {
   count.textContent = String(g.termIds.length);
   const waiting = waitingCount(g.termIds);
   if (waiting) {
-    const bell = codicon('bell-dot', AGENT_ICON.waiting.color);
+    const bell = codicon(WAITING_ICON.icon, WAITING_ICON.color);
     bell.classList.add('agent-icon', 'agent-waiting');
     bell.title = `${waiting} terminal${waiting === 1 ? '' : 's'} waiting for your input`;
     header.appendChild(bell);
@@ -623,36 +623,51 @@ function splitEl(split: Split, members: string[], groupCollapsed: boolean): HTML
   return el;
 }
 
+const WAITING_ICON = { icon: 'bell-dot', color: 'var(--vscode-editorWarning-foreground, #cca700)', label: 'needs your input' };
 const AGENT_ICON: Record<string, { icon: string; color: string; spin?: boolean; label: string }> = {
   busy: { icon: 'loading', color: 'var(--vscode-progressBar-background, var(--vscode-focusBorder))', spin: true, label: 'working' },
-  waiting: { icon: 'bell-dot', color: 'var(--vscode-editorWarning-foreground, #cca700)', label: 'needs your input' },
   background: { icon: 'watch', color: 'var(--vscode-charts-blue, #3794ff)', label: 'waiting on a background task' },
   done: { icon: 'pass-filled', color: 'var(--vscode-testing-iconPassed, #73c991)', label: 'finished' },
   idle: { icon: 'circle-filled', color: 'var(--vscode-descriptionForeground, #8b8b8b)', label: 'idle' },
 };
 
+/** The agent's activity, reading the old combined 'waiting' state as busy. */
+function agentActivity(t: TermMeta): string | undefined {
+  return t.agent && (t.agent.state === 'waiting' ? 'busy' : t.agent.state);
+}
+function agentWaiting(t: TermMeta | undefined): boolean {
+  return !!t?.agent && (!!t.agent.waiting || t.agent.state === 'waiting');
+}
+
 /**
- * The terminal's own icon, followed by its agent's status (spinner / bell / tick / dot) while
- * Claude Code or Codex runs in it. The status never replaces the icon.
+ * The terminal's own icon, then its agent's activity (spinner / clock / tick / dot) while Claude Code
+ * or Codex runs in it, then a bell if it is also waiting for the user. The status never replaces the icon.
  */
 function termIcon(t: TermMeta, color?: string): HTMLElement {
   const wrap = document.createElement('span');
   wrap.className = 'term-icons';
   wrap.appendChild(codicon(t.icon, color));
-  const s = t.agent && AGENT_ICON[t.agent.state];
+  const activity = agentActivity(t);
+  const s = activity && AGENT_ICON[activity];
   if (s) {
     const i = codicon(s.icon, s.color);
-    i.classList.add('agent-icon', `agent-${t.agent!.state}`);
+    i.classList.add('agent-icon', `agent-${activity}`);
     if (s.spin) { i.classList.add('codicon-modifier-spin'); }
     i.title = `${t.agent!.name}: ${s.label}`;
     wrap.appendChild(i);
+  }
+  if (agentWaiting(t)) {
+    const b = codicon(WAITING_ICON.icon, WAITING_ICON.color);
+    b.classList.add('agent-icon', 'agent-waiting');
+    b.title = `${t.agent!.name}: ${WAITING_ICON.label}${s ? ` (still ${s.label})` : ''}`;
+    wrap.appendChild(b);
   }
   return wrap;
 }
 
 /** Terminals in the group whose agent is waiting for the user. */
 function waitingCount(termIds: string[]): number {
-  return termIds.filter(id => layout.terms[id]?.agent?.state === 'waiting').length;
+  return termIds.filter(id => agentWaiting(layout.terms[id])).length;
 }
 
 function termRow(t: TermMeta): HTMLElement {
@@ -670,7 +685,8 @@ function termRow(t: TermMeta): HTMLElement {
   const color = colorCss(t.color);
   if (color) { row.style.setProperty('--row-color', color); row.classList.add('colored'); }
   row.appendChild(termIcon(t, color || undefined));
-  if (t.agent) { row.classList.add(`agent-${t.agent.state}`); }
+  if (t.agent) { row.classList.add(`agent-${agentActivity(t)}`); }
+  if (agentWaiting(t)) { row.classList.add('agent-waiting'); }
   const name = document.createElement('span');
   name.className = 'term-name';
   name.textContent = t.name;

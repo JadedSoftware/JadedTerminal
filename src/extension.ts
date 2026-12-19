@@ -656,12 +656,13 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         if (this.sessions.has(m.id)) { this.send({ t: 'input', id: m.id, data: m.data }); }
         // Typing into a waiting/finished agent means it has been answered or seen.
         const a = this.layout.terms[m.id]?.agent;
-        if (a && (a.state === 'waiting' || a.state === 'done') && !/^\x1b\[(?:[IO]|<[\d;]+[mM])$/.test(m.data)) {
-          a.state = a.state === 'waiting' ? 'busy' : 'idle';
+        if (a && (a.waiting || a.state === 'done') && !/^\x1b\[(?:[IO]|<[\d;]+[mM])$/.test(m.data)) {
+          if (a.waiting) { delete a.waiting; } else { a.state = 'idle'; }
           this.pushState();
         } else if (a?.state === 'busy' && (m.data === '\x1b' || m.data === '\x03')) {
           // Esc / Ctrl+C interrupts the turn, and no Stop hook fires for that.
           a.state = 'idle';
+          delete a.waiting;
           this.pushState();
         }
         break;
@@ -1063,18 +1064,23 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       if (changed) { this.pushState(); }
       return;
     }
+    // Activity (state) and "asked for the user" (waiting) are separate: an agent can be mid-turn, or
+    // have background work running, and still be waiting on a permission prompt.
+    const cur = t.agent?.state === 'waiting' ? 'busy' : t.agent?.state;
     let state: AgentState | undefined | null;
+    let waiting = !!t.agent?.waiting || t.agent?.state === 'waiting';
     switch (m.event) {
-      case 'SessionStart': state = t.agent?.state ?? 'idle'; break;
-      case 'UserPromptSubmit': state = 'busy'; break;
-      case 'PermissionRequest': state = 'waiting'; break;
+      case 'SessionStart': state = cur ?? 'idle'; break;
+      case 'UserPromptSubmit': state = 'busy'; waiting = false; break;
+      case 'PermissionRequest': state = cur === 'background' ? cur : 'busy'; waiting = true; break;
       case 'Notification':
-        if (m.kind === 'permission_prompt' || m.kind === 'elicitation_dialog') { state = 'waiting'; }
+        if (m.kind === 'permission_prompt' || m.kind === 'elicitation_dialog') { state = cur === 'background' ? cur : 'busy'; waiting = true; }
         break;
       case 'Stop':
         state = typeof m.background === 'number' && m.background > 0 ? 'background' : this.isShown(t.id) ? 'idle' : 'done';
+        waiting = false;
         break;
-      case 'Interrupt': state = 'idle'; break;
+      case 'Interrupt': state = 'idle'; waiting = false; break;
       case 'SessionEnd': state = null; break;
     }
     if (state === undefined) { return; }
@@ -1082,8 +1088,8 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!t.agent) { return; }
       delete t.agent;
     } else {
-      if (t.agent?.state === state) { return; }
-      t.agent = { name: m.agent ?? t.agent?.name ?? 'agent', state };
+      if (t.agent?.state === state && !!t.agent.waiting === waiting) { return; }
+      t.agent = { name: m.agent ?? t.agent?.name ?? 'agent', state, ...(waiting ? { waiting } : {}) };
     }
     this.pushState();
   }
