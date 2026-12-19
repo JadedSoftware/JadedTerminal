@@ -1027,7 +1027,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     return [...this.hosts].some(h => h.activeId === id && (h.view?.visible || h.panel?.visible) && !this.isParked(h));
   }
 
-  private onAgentEvent(m: { termId?: string; agent?: string; event?: string; kind?: string; name?: string; session?: string; cwd?: string; icon?: unknown; color?: unknown }): void {
+  private onAgentEvent(m: { termId?: string; agent?: string; event?: string; kind?: string; name?: string; session?: string; cwd?: string; icon?: unknown; color?: unknown; background?: unknown }): void {
     const t = m.termId ? this.layout.terms[m.termId] : undefined;
     if (!t) { return; }
     // Remember the conversation so a restarted shell can reopen it; forget it once it ends.
@@ -1071,7 +1071,9 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       case 'Notification':
         if (m.kind === 'permission_prompt' || m.kind === 'elicitation_dialog') { state = 'waiting'; }
         break;
-      case 'Stop': state = this.isShown(t.id) ? 'idle' : 'done'; break;
+      case 'Stop':
+        state = typeof m.background === 'number' && m.background > 0 ? 'background' : this.isShown(t.id) ? 'idle' : 'done';
+        break;
       case 'Interrupt': state = 'idle'; break;
       case 'SessionEnd': state = null; break;
     }

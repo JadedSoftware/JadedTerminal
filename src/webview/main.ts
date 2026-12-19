@@ -20,8 +20,10 @@ interface View {
   /** Pane = header + terminal; several panes show side by side for a split. */
   pane: HTMLElement;
   header: HTMLElement;
+  /** Title part of the header: the only part rebuilt on updates, so its buttons survive a click. */
+  headerTitle: HTMLElement;
   el: HTMLElement;
-  /** Title the running program set via OSC 0/2 (shown dimmed, never replaces the name). */
+  /** Title the running program set via OSC 0/2 (list tooltip only; never replaces the name). */
   procTitle: string;
   pathCache: Map<string, { resolved: string | null; at: number }>;
 }
@@ -125,14 +127,31 @@ function createView(id: string): View {
   }));
   term.open(el);
 
-  const view: View = { id, term, fit, pane, header, el, procTitle: '', pathCache: new Map() };
+  // Built once: programs retitle the terminal many times a second (spinners), and rebuilding the
+  // buttons on each change would swap them out between mousedown and mouseup, losing the click.
+  const headerTitle = document.createElement('div');
+  headerTitle.className = 'header-title';
+  headerTitle.addEventListener('dblclick', () => cmd('rename', { termId: id }));
+  headerTitle.addEventListener('mousedown', () => { if (layout.activeId !== id) { post({ type: 'select', id }); } });
+  const actions = document.createElement('div');
+  actions.className = 'header-actions';
+  actions.append(
+    button('edit', 'Rename', () => cmd('rename', { termId: id })),
+    button('smiley', 'Change Icon', () => cmd('changeIcon', { termId: id })),
+    button('symbol-color', 'Change Colour', () => cmd('changeColor', { termId: id })),
+    button('split-horizontal', 'Split Terminal', () => cmd('split', { termId: id })),
+    button('clear-all', 'Clear', () => cmd('clear', { termId: id })),
+    button('trash', 'Kill Terminal', () => cmd('kill', { termId: id })),
+  );
+  header.append(headerTitle, actions);
+
+  const view: View = { id, term, fit, pane, header, headerTitle, el, procTitle: '', pathCache: new Map() };
   term.registerLinkProvider({ provideLinks: (y, cb) => provideFileLinks(view, y, cb) });
 
   term.onData(data => post({ type: 'input', id, data }));
   term.onBinary(data => post({ type: 'input', id, data }));
   term.onTitleChange(t => {
     view.procTitle = t;
-    if (pane.classList.contains('shown')) { renderPaneHeader(view); }
   });
   term.textarea?.addEventListener('focus', () => {
     if (layout.activeId !== id) { post({ type: 'select', id }); }
@@ -365,12 +384,12 @@ function renderPaneHeader(v: View): void {
   v.pane.style.setProperty('--term-color', color || 'var(--vscode-panel-border, transparent)');
   v.pane.style.setProperty('--term-border-width', `${config?.borderWidth ?? 2}px`);
   v.pane.classList.toggle('colored', !!color);
-  v.header.replaceChildren();
 
   const group = layout.groups.find(g => g.termIds.includes(meta.id));
-  const left = document.createElement('div');
-  left.className = 'header-title';
-  left.appendChild(termIcon(meta, color || undefined));
+  const left = v.headerTitle;
+  left.replaceChildren();
+  // Agent status shows in the list only, not in the pane header.
+  left.appendChild(codicon(meta.icon, color || undefined));
   const name = document.createElement('span');
   name.className = 'header-name';
   name.textContent = meta.name;
@@ -383,27 +402,6 @@ function renderPaneHeader(v: View): void {
     g.textContent = [root?.name, group.name, split?.name].filter(Boolean).join(' › ');
     left.appendChild(g);
   }
-  if (v.procTitle && v.procTitle !== meta.name) {
-    const p = document.createElement('span');
-    p.className = 'header-proc';
-    p.textContent = v.procTitle;
-    p.title = v.procTitle;
-    left.appendChild(p);
-  }
-  left.addEventListener('dblclick', () => cmd('rename', { termId: meta.id }));
-  left.addEventListener('mousedown', () => { if (layout.activeId !== meta.id) { post({ type: 'select', id: meta.id }); } });
-
-  const actions = document.createElement('div');
-  actions.className = 'header-actions';
-  actions.append(
-    button('edit', 'Rename', () => cmd('rename', { termId: meta.id })),
-    button('smiley', 'Change Icon', () => cmd('changeIcon', { termId: meta.id })),
-    button('symbol-color', 'Change Colour', () => cmd('changeColor', { termId: meta.id })),
-    button('split-horizontal', 'Split Terminal', () => cmd('split', { termId: meta.id })),
-    button('clear-all', 'Clear', () => cmd('clear', { termId: meta.id })),
-    button('trash', 'Kill Terminal', () => cmd('kill', { termId: meta.id })),
-  );
-  v.header.append(left, actions);
 }
 
 // ---- drag & drop state ----
@@ -628,6 +626,7 @@ function splitEl(split: Split, members: string[], groupCollapsed: boolean): HTML
 const AGENT_ICON: Record<string, { icon: string; color: string; spin?: boolean; label: string }> = {
   busy: { icon: 'loading', color: 'var(--vscode-progressBar-background, var(--vscode-focusBorder))', spin: true, label: 'working' },
   waiting: { icon: 'bell-dot', color: 'var(--vscode-editorWarning-foreground, #cca700)', label: 'needs your input' },
+  background: { icon: 'watch', color: 'var(--vscode-charts-blue, #3794ff)', label: 'waiting on a background task' },
   done: { icon: 'pass-filled', color: 'var(--vscode-testing-iconPassed, #73c991)', label: 'finished' },
   idle: { icon: 'circle-filled', color: 'var(--vscode-descriptionForeground, #8b8b8b)', label: 'idle' },
 };

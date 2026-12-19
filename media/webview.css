@@ -52,8 +52,6 @@ body.resizing .term { pointer-events: none; }
 .header-name { font-weight: 600; }
 .header-group { opacity: .65; overflow: hidden; text-overflow: ellipsis; }
 .header-group::before { content: '·'; margin-right: 6px; }
-.header-proc { opacity: .5; font-style: italic; overflow: hidden; text-overflow: ellipsis; }
-.header-proc::before { content: '—'; margin-right: 6px; font-style: normal; }
 .header-actions { display: flex; gap: 2px; flex: 0 0 auto; }
 #terms.split .header-actions .icon-btn { width: 18px; }
 

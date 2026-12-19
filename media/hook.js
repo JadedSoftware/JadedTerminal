@@ -85,6 +85,12 @@ function handle() {
     msg.kind = p.notification_type || (/permission|approv/i.test(String(p.message || '')) ? 'permission_prompt' : '');
     msg.message = p.message;
   }
+  if (ev === 'Stop' && Array.isArray(p.background_tasks)) {
+    // Claude Code lists background shells / subagents still running when it ends a turn: it is then
+    // paused, not finished, and will wake on its own when they report back.
+    const over = /^(completed|complete|done|finished|failed|error|killed|stopped|cancell?ed)$/i;
+    msg.background = p.background_tasks.filter(b => b && !over.test(String(b.status || ''))).length;
+  }
   if (ev === 'SessionStart') {
     const q = s => `"${String(s).replace(/"/g, '\\"')}"`;
     // Forward slashes only: the agent may run this through bash, which would eat backslashes.

@@ -34,7 +34,8 @@ export interface AgentResume {
   cwd?: string;
 }
 
-export type AgentState = 'idle' | 'busy' | 'waiting' | 'done';
+/** background: the turn ended but background shells / subagents it started are still running. */
+export type AgentState = 'idle' | 'busy' | 'background' | 'waiting' | 'done';
 
 export interface AgentStatus {
   /** "claude", "codex", ... */
