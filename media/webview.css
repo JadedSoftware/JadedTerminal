@@ -31,8 +31,10 @@ body.resizing .term { pointer-events: none; }
   overflow: hidden;
 }
 .pane:not(.colored) { border-width: 1px; }
-/* Hidden panes keep their size off-screen so xterm can keep measuring and fitting. */
-.pane:not(.shown) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+/* Hidden panes keep their size so xterm can keep measuring and fitting, but sit outside the viewport:
+   xterm pauses rendering for a terminal its IntersectionObserver sees off-screen (visibility: hidden
+   alone still intersects, so every background chat kept repainting) and redraws it in full when shown. */
+.pane:not(.shown) { position: absolute; inset: 0; transform: translateX(calc(-100% - 100vw)); visibility: hidden; pointer-events: none; }
 #terms.split .pane:not(.focused) .pane-header { opacity: .7; }
 #terms.split .pane:not(.focused) { filter: saturate(.85); }
 
