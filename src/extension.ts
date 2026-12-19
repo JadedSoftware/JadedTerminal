@@ -1094,7 +1094,14 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     if (g) {
       const idx = g.termIds.indexOf(id);
       g.termIds.splice(idx, 1);
-      next = g.termIds[Math.min(idx, g.termIds.length - 1)];
+      // A split's members are contiguous: stay inside the closed terminal's split while it has
+      // members left (the one after it, else the one before), so closing its last pane doesn't
+      // jump to whatever follows the split. Otherwise the next terminal in the group, else the previous.
+      const sid = this.layout.terms[id]?.splitId;
+      const inSplit = (x: string | undefined) => !!x && !!sid && this.layout.terms[x]?.splitId === sid;
+      next = inSplit(g.termIds[idx]) ? g.termIds[idx]
+        : inSplit(g.termIds[idx - 1]) ? g.termIds[idx - 1]
+        : g.termIds[Math.min(idx, g.termIds.length - 1)];
     }
     delete this.layout.terms[id];
     // Stay in the same group; only if it is now empty, go to the nearest group in the same layout, then anywhere.
