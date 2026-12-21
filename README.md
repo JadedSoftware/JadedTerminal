@@ -24,3 +24,7 @@ Agent status and resume need the hooks: Claude Code (`~/.claude/settings.json`),
   ```
 
   Antigravity has no hook for permission prompts, so its terminals never show the "waiting for input" bell.
+
+## Agent bridge
+
+The optional [standalone agent bridge](bridge/README.md) provides two authenticated MCP inboxes for local and web agents. It runs separately from VS Code.
