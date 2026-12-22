@@ -243,6 +243,19 @@ class Session {
 }
 
 const LAYOUT_KEY = 'jadedterminal.layout';
+const CLOSED_KEY = 'jadedterminal.recentlyClosed';
+const MAX_CLOSED = 15;
+
+/** A closed terminal, kept so "Restore Recently Closed Terminal" can reopen it where it was. */
+interface ClosedTerm {
+  meta: TermMeta;
+  groupId?: string;
+  /** The terminal that followed it in its group, to put it back before. */
+  beforeId?: string;
+  /** A member of its split still open, to rejoin. */
+  splitWith?: string;
+  closedAt: number;
+}
 const COLORS: { label: string; id?: string }[] = [
   { label: 'Default (no colour)' },
   { label: 'Red', id: 'terminal.ansiRed' },
@@ -297,8 +310,12 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   /** Settles once the backend is connected and the saved terminals are reattached or restarted. */
   private started: Promise<void> = Promise.resolve();
   private disposed = false;
+  /** Recently closed terminals, newest first. */
+  private closed: ClosedTerm[];
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
+    const savedClosed = ctx.workspaceState.get<ClosedTerm[]>(CLOSED_KEY);
+    this.closed = Array.isArray(savedClosed) ? savedClosed.filter(c => c?.meta?.id) : [];
     const saved = ctx.workspaceState.get<Layout>(LAYOUT_KEY);
     this.layout = saved && Array.isArray(saved.groups)
       ? saved
@@ -401,7 +418,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         continue;
       }
       this.sessions.delete(id);
-      if (!restoreLayout) { this.removeTerm(id); continue; }
+      if (!restoreLayout) { this.removeTerm(id, false); continue; }
       delete meta.agent;
       const r = resumeAgents && meta.resume ? meta.resume : undefined;
       const command = r ? resumeCommand(r) : undefined;
@@ -1095,12 +1112,21 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     this.pushState();
   }
 
-  private removeTerm(id: string): void {
+  private removeTerm(id: string, remember = true): void {
     const g = this.groupOf(id);
     let next: string | undefined;
     if (g) {
       const idx = g.termIds.indexOf(id);
       g.termIds.splice(idx, 1);
+      const meta = this.layout.terms[id];
+      if (remember && meta) {
+        const sid = meta.splitId;
+        this.rememberClosed({
+          meta, groupId: g.id, beforeId: g.termIds[idx],
+          splitWith: sid ? g.termIds.find(x => this.layout.terms[x]?.splitId === sid) : undefined,
+          closedAt: Date.now(),
+        });
+      }
       // A split's members are contiguous: stay inside the closed terminal's split while it has
       // members left (the one after it, else the one before), so closing its last pane doesn't
       // jump to whatever follows the split. Otherwise the next terminal in the group, else the previous.
@@ -1123,6 +1149,57 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     if (this.layout.activeId === id) { this.layout.activeId = fallback; }
     for (const h of this.hosts) { if (h.activeId === id) { h.activeId = fallback; } }
     this.pushState();
+  }
+
+  private rememberClosed(c: ClosedTerm): void {
+    const { agent: _agent, ...meta } = c.meta;
+    this.closed = [{ ...c, meta }, ...this.closed.filter(x => x.meta.id !== meta.id)].slice(0, MAX_CLOSED);
+    void this.ctx.workspaceState.update(CLOSED_KEY, this.closed);
+  }
+
+  /** Reopen a closed terminal with its name, icon, colour and folder, in its old place, resuming its agent conversation. */
+  private reopenClosed(c: ClosedTerm): void {
+    this.closed = this.closed.filter(x => x !== c);
+    void this.ctx.workspaceState.update(CLOSED_KEY, this.closed);
+    const t = c.meta;
+    const resumeAgents = vscode.workspace.getConfiguration('jadedterminal').get<boolean>('resumeAgents') ?? true;
+    const r = resumeAgents && t.resume ? t.resume : undefined;
+    const command = (r ? resumeCommand(r) : undefined) ?? t.command;
+    const cwd = command && r?.cwd && fs.existsSync(r.cwd) ? r.cwd : t.cwd;
+    const profile = (t.profile && getProfiles()[t.profile]) || defaultProfile();
+    const id = this.newTerminal({
+      groupId: this.group(c.groupId) ? c.groupId : undefined, profile, cwd, name: t.name, exactName: true,
+      icon: t.icon, color: t.color, userIcon: t.userIcon, userColor: t.userColor, command,
+    });
+    if (!id) { return; }
+    const meta = this.layout.terms[id];
+    meta.userNamed = t.userNamed;
+    if (t.resume) { meta.resume = t.resume; }
+    if (t.command) { meta.command = t.command; }
+    const g = this.groupOf(id);
+    if (!g) { return; }
+    if (c.splitWith && this.groupOf(c.splitWith) && this.layout.terms[c.splitWith]?.splitId) {
+      this.move(id, this.groupOf(c.splitWith)!.id, undefined, c.splitWith);
+    } else if (c.beforeId && this.groupOf(c.beforeId) === g) {
+      this.move(id, g.id, c.beforeId);
+    }
+    this.save();
+  }
+
+  private async pickClosed(): Promise<void> {
+    if (!this.closed.length) { void vscode.window.showInformationMessage('JadedTerminal: no recently closed terminals.'); return; }
+    const ago = (ms: number) => {
+      const m = Math.round((Date.now() - ms) / 60_000);
+      return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+    };
+    const items = this.closed.map(c => ({
+      label: `$(${c.meta.icon || 'terminal'}) ${c.meta.name}`,
+      description: [c.meta.resume ? `resumes ${c.meta.resume.agent}` : '', ago(c.closedAt)].filter(Boolean).join(' · '),
+      detail: c.meta.cwd,
+      c,
+    }));
+    const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Restore a recently closed terminal', matchOnDetail: true });
+    if (pick) { this.reopenClosed(pick.c); }
   }
 
   /**
@@ -1440,6 +1517,11 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         if (this.sessions.delete(id)) { this.send({ t: 'kill', id }); }
         this.removeTerm(id);
       }
+    });
+    reg('restoreClosed', () => this.pickClosed());
+    reg('reopenLastClosed', () => {
+      if (this.closed[0]) { this.reopenClosed(this.closed[0]); }
+      else { void vscode.window.showInformationMessage('JadedTerminal: no recently closed terminals.'); }
     });
     reg('clear', arg => {
       const id = this.termArg(arg);
