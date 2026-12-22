@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { Backend, LocalBackend, RemoteBackend } from './backend';
+import { parseLink } from './links';
 import { PtyModule } from './ptycore';
 import { ServerMsg } from './ptyproto';
 import { AgentResume, AgentState, Group, Layout, Root, Split, TermMeta, TermConfig, ToWebview, FromWebview, Preset, PresetGroup, PresetTerminal } from './protocol';
@@ -716,7 +717,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       case 'listWidth': this.layout.listWidth = m.width; this.save(); break;
       case 'copy': void vscode.env.clipboard.writeText(m.text); break;
       case 'paste': void vscode.env.clipboard.readText().then(text => this.post({ type: 'paste', id: m.id, text }, host)); break;
-      case 'openLink': void vscode.env.openExternal(vscode.Uri.parse(m.url)); break;
+      case 'openLink': void this.openLink(m.id, m.url, m.label); break;
       case 'checkPaths': this.post({ type: 'pathsResult', reqId: m.reqId, resolved: m.paths.map(p => this.resolvePath(m.id, p) ?? null) }, host); break;
       case 'openFile': void this.openFile(m.path, m.line, m.col); break;
     }
@@ -725,6 +726,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   // ---- paths / links -----------------------------------------------------------
   private resolvePath(termId: string, p: string): string | undefined {
     const tryStat = (f: string) => { try { return fs.statSync(f).isFile() ? f : undefined; } catch { return undefined; } };
+    if (/^~[\\/]/.test(p)) { return tryStat(path.join(os.homedir(), p.slice(2))); }
     if (path.isAbsolute(p)) { return tryStat(p); }
     const bases = [this.layout.terms[termId]?.cwd, ...(vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath)];
     for (const b of bases) {
@@ -736,9 +738,32 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   private async openFile(file: string, line?: number, col?: number): Promise<void> {
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
     const pos = new vscode.Position(Math.max(0, (line ?? 1) - 1), Math.max(0, (col ?? 1) - 1));
-    await vscode.window.showTextDocument(doc, { selection: line ? new vscode.Range(pos, pos) : undefined, preview: false });
+    // vscode.open picks the right editor, so images and other non-text files work too.
+    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file),
+      { selection: line ? new vscode.Range(pos, pos) : undefined, preview: false } satisfies vscode.TextDocumentShowOptions);
+  }
+
+  private async openLink(termId: string, uri: string, label?: string): Promise<void> {
+    const link = parseLink(uri, label, os.hostname());
+    if (!link) { void vscode.window.showWarningMessage(`JadedTerminal: this kind of link is not supported: ${uri}`); return; }
+    if (link.kind === 'file') {
+      const file = this.resolvePath(termId, link.path);
+      if (file) { await this.openFile(file, link.line, link.col); return; }
+      if (path.isAbsolute(link.path) && fs.existsSync(link.path)) {
+        const dir = vscode.Uri.file(link.path);
+        await vscode.commands.executeCommand(vscode.workspace.getWorkspaceFolder(dir) ? 'revealInExplorer' : 'revealFileInOS', dir);
+        return;
+      }
+      void vscode.window.showWarningMessage(`JadedTerminal: file not found: ${link.path}`);
+      return;
+    }
+    const inEditor = vscode.workspace.getConfiguration('jadedterminal').get<string>('openWebLinksIn') !== 'external';
+    if (link.kind === 'web' && inEditor) {
+      // VS Code's integrated browser. Older versions lack it, and desktop-only: fall back to the system browser.
+      try { await vscode.commands.executeCommand('workbench.action.browser.open', link.url); return; } catch { /* not available */ }
+    }
+    await vscode.env.openExternal(vscode.Uri.parse(link.url));
   }
 
   // ---- terminals ---------------------------------------------------------------

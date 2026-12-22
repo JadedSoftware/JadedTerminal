@@ -94,6 +94,12 @@ function termOptions() {
   };
 }
 
+const LINK_HINT = `${/Mac/i.test(navigator.platform) ? 'Cmd' : 'Ctrl'}+click to open`;
+
+function rangeText(term: Terminal, r: IBufferRange): string {
+  return term.buffer.active.getLine(r.start.y - 1)?.translateToString(true, r.start.x - 1, r.end.x) ?? '';
+}
+
 function createView(id: string): View {
   const el = document.createElement('div');
   el.className = 'term';
@@ -112,6 +118,16 @@ function createView(id: string): View {
     allowProposedApi: true,
     allowTransparency: false,
     theme: buildTheme(),
+    // Hyperlinks a program embeds itself (OSC 8, e.g. Claude Code). xterm's default handler uses confirm()
+    // and window.open(), which webviews block, and it ignores file:// links.
+    linkHandler: {
+      allowNonHttpProtocols: true,
+      activate: (ev, uri, range) => {
+        if (ev.ctrlKey || ev.metaKey) { post({ type: 'openLink', id, url: uri, label: rangeText(term, range) }); }
+      },
+      hover: (_ev, uri) => { el.title = `${uri}\n${LINK_HINT}`; },
+      leave: () => { el.title = ''; },
+    },
     windowsPty: config?.windowsBuild ? { backend: 'conpty', buildNumber: config.windowsBuild } : undefined,
   });
   const fit = new FitAddon();
@@ -120,9 +136,9 @@ function createView(id: string): View {
   term.loadAddon(uni);
   term.unicode.activeVersion = '11';
   term.loadAddon(new WebLinksAddon((ev, uri) => {
-    if (ev.ctrlKey || ev.metaKey) { post({ type: 'openLink', url: uri }); }
+    if (ev.ctrlKey || ev.metaKey) { post({ type: 'openLink', id, url: uri }); }
   }, {
-    hover: () => { el.title = 'Ctrl+click to follow link'; },
+    hover: () => { el.title = LINK_HINT; },
     leave: () => { el.title = ''; },
   }));
   term.open(el);
@@ -237,7 +253,7 @@ new ResizeObserver(() => fitAll()).observe(termsEl);
 // ---------------------------------------------------------------------------
 // File links: candidates are checked by the extension so only real files underline.
 // ---------------------------------------------------------------------------
-const FILE_RE = /(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@+-]+[\\/])*[\w@+-][\w.@+-]*\.[A-Za-z][\w]{0,11}(?:(?::|\()(\d+)(?:[:,](\d+))?\)?)?/g;
+const FILE_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@+-]+[\\/])*[\w@+-][\w.@+-]*\.[A-Za-z][\w]{0,11}(?:(?::|\()(\d+)(?:[:,](\d+))?\)?)?/g;
 let reqSeq = 0;
 const pendingReqs = new Map<number, (resolved: (string | null)[]) => void>();
 
@@ -266,7 +282,7 @@ function provideFileLinks(view: View, y: number, cb: (links: ILink[] | undefined
         range,
         text: text.substr(f.start, f.len),
         activate: (ev) => { if (ev.ctrlKey || ev.metaKey) { post({ type: 'openFile', path: file, line: f.line, col: f.col }); } },
-        hover: () => { view.el.title = `${file}\nCtrl+click to open`; },
+        hover: () => { view.el.title = `${file}\n${LINK_HINT}`; },
         leave: () => { view.el.title = ''; },
       });
     });

@@ -153,6 +153,6 @@ export type FromWebview =
   | { type: 'listWidth'; width: number }
   | { type: 'copy'; text: string }
   | { type: 'paste'; id: string }
-  | { type: 'openLink'; url: string }
+  | { type: 'openLink'; id: string; url: string; label?: string }
   | { type: 'checkPaths'; reqId: number; id: string; paths: string[] }
   | { type: 'openFile'; path: string; line?: number; col?: number };
