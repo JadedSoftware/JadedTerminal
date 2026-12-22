@@ -135,6 +135,17 @@
         "category": "JadedTerminal"
       },
       {
+        "command": "jadedterminal.restoreClosed",
+        "title": "Restore Recently Closed Terminal...",
+        "category": "JadedTerminal",
+        "icon": "$(history)"
+      },
+      {
+        "command": "jadedterminal.reopenLastClosed",
+        "title": "Reopen Last Closed Terminal",
+        "category": "JadedTerminal"
+      },
+      {
         "command": "jadedterminal.openPreset",
         "title": "Open Preset...",
         "category": "JadedTerminal",
@@ -252,6 +263,11 @@
           "command": "jadedterminal.openInEditor",
           "when": "view == jadedterminal.view",
           "group": "navigation@5"
+        },
+        {
+          "command": "jadedterminal.restoreClosed",
+          "when": "view == jadedterminal.view",
+          "group": "0_restore@1"
         },
         {
           "command": "jadedterminal.killAll",
