@@ -135,6 +135,11 @@
         "category": "JadedTerminal"
       },
       {
+        "command": "jadedterminal.setupClaudeHooks",
+        "title": "Set Up Claude Code Hooks",
+        "category": "JadedTerminal"
+      },
+      {
         "command": "jadedterminal.openPreset",
         "title": "Open Preset...",
         "category": "JadedTerminal",
