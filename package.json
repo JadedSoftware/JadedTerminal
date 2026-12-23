@@ -2,7 +2,7 @@
   "name": "jadedterminal",
   "displayName": "JadedTerminal",
   "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "jadedsoftware",
   "license": "MIT",
   "repository": {
