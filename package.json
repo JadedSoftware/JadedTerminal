@@ -2,7 +2,7 @@
   "name": "jadedterminal",
   "displayName": "JadedTerminal",
   "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "publisher": "jadedsoftware",
   "license": "MIT",
   "repository": {
@@ -226,6 +226,46 @@
         "title": "Kill All Terminals in Split",
         "category": "JadedTerminal",
         "icon": "$(trash)"
+      },
+      {
+        "command": "jadedterminal.linkOpen",
+        "title": "Open in Editor",
+        "category": "JadedTerminal"
+      },
+      {
+        "command": "jadedterminal.linkOpenBrowser",
+        "title": "Open in VS Code Browser",
+        "category": "JadedTerminal"
+      },
+      {
+        "command": "jadedterminal.linkOpenExternal",
+        "title": "Open in External Browser",
+        "category": "JadedTerminal"
+      },
+      {
+        "command": "jadedterminal.linkRevealWindows",
+        "title": "Reveal in File Explorer",
+        "category": "JadedTerminal"
+      },
+      {
+        "command": "jadedterminal.linkRevealMac",
+        "title": "Reveal in Finder",
+        "category": "JadedTerminal"
+      },
+      {
+        "command": "jadedterminal.linkRevealLinux",
+        "title": "Open Containing Folder",
+        "category": "JadedTerminal"
+      },
+      {
+        "command": "jadedterminal.linkCopyPath",
+        "title": "Copy Path",
+        "category": "JadedTerminal"
+      },
+      {
+        "command": "jadedterminal.linkCopy",
+        "title": "Copy Link",
+        "category": "JadedTerminal"
       }
     ],
     "menus": {
@@ -415,6 +455,46 @@
           "command": "jadedterminal.killSplit",
           "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'split'",
           "group": "3_kill@1"
+        },
+        {
+          "command": "jadedterminal.linkOpen",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && (linkKind == 'file' || linkKind == 'html')",
+          "group": "1_open@1"
+        },
+        {
+          "command": "jadedterminal.linkOpenBrowser",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && (linkKind == 'web' || linkKind == 'html')",
+          "group": "1_open@2"
+        },
+        {
+          "command": "jadedterminal.linkOpenExternal",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && linkKind != 'file'",
+          "group": "1_open@3"
+        },
+        {
+          "command": "jadedterminal.linkRevealWindows",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && (linkKind == 'file' || linkKind == 'html') && isWindows",
+          "group": "2_file@1"
+        },
+        {
+          "command": "jadedterminal.linkRevealMac",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && (linkKind == 'file' || linkKind == 'html') && isMac",
+          "group": "2_file@1"
+        },
+        {
+          "command": "jadedterminal.linkRevealLinux",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && (linkKind == 'file' || linkKind == 'html') && isLinux",
+          "group": "2_file@1"
+        },
+        {
+          "command": "jadedterminal.linkCopyPath",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && (linkKind == 'file' || linkKind == 'html')",
+          "group": "3_copy@1"
+        },
+        {
+          "command": "jadedterminal.linkCopy",
+          "when": "webviewId =~ /^jadedterminal\\./ && webviewSection == 'link' && linkKind != 'file' && linkKind != 'html'",
+          "group": "3_copy@1"
         }
       ],
       "commandPalette": [
@@ -424,6 +504,38 @@
         },
         {
           "command": "jadedterminal.showEditor",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkOpen",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkOpenBrowser",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkOpenExternal",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkRevealWindows",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkRevealMac",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkRevealLinux",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkCopyPath",
+          "when": "false"
+        },
+        {
+          "command": "jadedterminal.linkCopy",
           "when": "false"
         }
       ]
@@ -462,6 +574,19 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "When a terminal's shell could not be kept (the host was gone, or the shell outlived `orphanTimeoutMinutes`), reopen the Claude Code or Codex conversation that was running in it with `claude --resume` / `codex resume`."
+        },
+        "jadedterminal.openWebLinksIn": {
+          "type": "string",
+          "enum": [
+            "editor",
+            "external"
+          ],
+          "enumDescriptions": [
+            "VS Code's integrated browser, in an editor tab. Falls back to the system browser where VS Code has none.",
+            "The system's default browser."
+          ],
+          "default": "editor",
+          "description": "Where Ctrl+click (Cmd+click on macOS) on a web link in a terminal opens it."
         },
         "jadedterminal.borderWidth": {
           "type": "number",
