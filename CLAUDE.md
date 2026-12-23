@@ -24,6 +24,7 @@ Shells run in the pty host (below), so they survive an extension host restart. B
 - `src/ptyhost.ts` - the background pty host process; `src/ptycore.ts` - the shells (used by the host and by
   the in-process fallback); `src/ptyproto.ts` - host wire protocol and pipe names; `src/backend.ts` - the
   extension's side (connect or start the host, else fall back to in-process).
+- `src/agenthooks.ts` - finds / adds the hook entries in Claude Code's `settings.json` (only after the user agrees).
 - `media/hook.js` - Claude Code / Codex hook script, installed to `~/.jadedterminal/hook.js`.
 
 ## Runtime files (`~/.jadedterminal`)

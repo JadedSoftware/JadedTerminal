@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { Backend, LocalBackend, RemoteBackend } from './backend';
+import { addClaudeHooks, claudeHooksNeeded, claudeSettingsPath } from './agenthooks';
 import { parseLink } from './links';
 import { PtyModule } from './ptycore';
 import { ServerMsg } from './ptyproto';
@@ -1652,6 +1653,8 @@ export function activate(ctx: vscode.ExtensionContext) {
     deserializeWebviewPanel: async (panel: vscode.WebviewPanel) => { mgr.openEditor(panel); },
   }));
   installHookScript(ctx);
+  ctx.subscriptions.push(vscode.commands.registerCommand('jadedterminal.setupClaudeHooks', setupClaudeHooks));
+  void offerClaudeHooks(ctx);
   void migrateLegacySettings();
   mgr.start().catch(e => void vscode.window.showErrorMessage(`JadedTerminal: ${(e as Error).message}`));
   return { manager: mgr, debugInfo: () => mgr.debugInfo(), loadPreset: (p: Preset) => mgr.loadPreset(p), snapshotGroup: (g: Group) => mgr.snapshotGroup(g) };
@@ -1690,6 +1693,35 @@ function installHookScript(ctx: vscode.ExtensionContext): void {
     fs.writeFileSync(dst, body);
   } catch (e) {
     console.error('JadedTerminal: could not install hook script', e);
+  }
+}
+
+const HOOKS_DECLINED_KEY = 'jadedterminal.claudeHooksDeclined';
+
+/** Claude Code's settings belong to the user, so ask before adding our hooks to them. */
+async function offerClaudeHooks(ctx: vscode.ExtensionContext): Promise<void> {
+  try {
+    if (ctx.globalState.get<boolean>(HOOKS_DECLINED_KEY) || !claudeHooksNeeded()) { return; }
+  } catch (e) {
+    // Unreadable settings: nothing to offer. The command reports the reason if the user runs it.
+    console.error('JadedTerminal: could not check the Claude Code hooks', e);
+    return;
+  }
+  const pick = await vscode.window.showInformationMessage(
+    `JadedTerminal needs hooks in ${claudeSettingsPath()} to show Claude Code's status, name its tabs and resume its sessions. Add them?`,
+    'Add Hooks', 'Not Now', "Don't Ask Again");
+  if (pick === 'Add Hooks') { setupClaudeHooks(); }
+  if (pick === "Don't Ask Again") { await ctx.globalState.update(HOOKS_DECLINED_KEY, true); }
+}
+
+function setupClaudeHooks(): void {
+  const file = claudeSettingsPath();
+  try {
+    void vscode.window.showInformationMessage(addClaudeHooks(file).length
+      ? `JadedTerminal: added the Claude Code hooks to ${file}. If a running Claude session does not pick them up, restart it.`
+      : `JadedTerminal: the Claude Code hooks are already set up in ${file}.`);
+  } catch (e) {
+    void vscode.window.showErrorMessage(`JadedTerminal could not add the Claude Code hooks to ${file}: ${(e as Error).message}`);
   }
 }
 
