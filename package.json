@@ -2,7 +2,7 @@
   "name": "jadedterminal",
   "displayName": "JadedTerminal",
   "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "jadedsoftware",
   "license": "MIT",
   "repository": {
@@ -675,6 +675,7 @@
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc --noEmit -p .",
+    "test": "node --test test/pathlinks.test.ts",
     "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license"
   },
   "devDependencies": {

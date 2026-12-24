@@ -720,7 +720,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       case 'copy': void vscode.env.clipboard.writeText(m.text); break;
       case 'paste': void vscode.env.clipboard.readText().then(text => this.post({ type: 'paste', id: m.id, text }, host)); break;
       case 'openLink': void this.openLink(m.id, m.url, m.label); break;
-      case 'checkPaths': this.post({ type: 'pathsResult', reqId: m.reqId, resolved: m.paths.map(p => this.resolvePath(m.id, p) ?? null) }, host); break;
+      case 'checkPaths': this.post({ type: 'pathsResult', reqId: m.reqId, resolved: m.paths.map(p => this.resolvePath(m.id, p) ?? this.folderPath(p) ?? null) }, host); break;
       case 'openFile': void this.openFile(m.path, m.line, m.col); break;
     }
   }
@@ -739,7 +739,20 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
     return undefined;
   }
 
+  /** An existing folder given in full (absolute or from ~). Relative words would match folders by accident. */
+  private folderPath(p: string): string | undefined {
+    const full = /^~[\\/]/.test(p) ? path.join(os.homedir(), p.slice(2)) : p;
+    if (!path.isAbsolute(full)) { return undefined; }
+    try { return fs.statSync(full).isDirectory() ? full : undefined; } catch { return undefined; }
+  }
+
+  private async openFolder(folder: string): Promise<void> {
+    const dir = vscode.Uri.file(folder);
+    await vscode.commands.executeCommand(vscode.workspace.getWorkspaceFolder(dir) ? 'revealInExplorer' : 'revealFileInOS', dir);
+  }
+
   private async openFile(file: string, line?: number, col?: number): Promise<void> {
+    if (this.folderPath(file)) { await this.openFolder(file); return; }
     const pos = new vscode.Position(Math.max(0, (line ?? 1) - 1), Math.max(0, (col ?? 1) - 1));
     // vscode.open picks the right editor, so images and other non-text files work too.
     await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file),
@@ -758,8 +771,7 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
         return;
       }
       if (path.isAbsolute(link.path) && fs.existsSync(link.path)) {
-        const dir = vscode.Uri.file(link.path);
-        await vscode.commands.executeCommand(vscode.workspace.getWorkspaceFolder(dir) ? 'revealInExplorer' : 'revealFileInOS', dir);
+        await this.openFolder(link.path);
         return;
       }
       void vscode.window.showWarningMessage(`JadedTerminal: file not found: ${link.path}`);

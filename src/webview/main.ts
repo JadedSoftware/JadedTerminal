@@ -1,6 +1,7 @@
 import { Terminal, ITheme, ILink, IBufferRange } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { findPaths, pickPaths } from '../pathlinks';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import type { Group, Layout, Root, Split, TermConfig, TermMeta, ToWebview, FromWebview } from '../protocol';
 
@@ -278,9 +279,8 @@ const sentSize = new Set<string>();
 new ResizeObserver(() => fitAll()).observe(termsEl);
 
 // ---------------------------------------------------------------------------
-// File links: candidates are checked by the extension so only real files underline.
+// File links: candidates are checked by the extension so only real files and folders underline.
 // ---------------------------------------------------------------------------
-const FILE_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@+-]+[\\/])*[\w@+-][\w.@+-]*\.[A-Za-z][\w]{0,11}(?:(?::|\()(\d+)(?:[:,](\d+))?\)?)?/g;
 let reqSeq = 0;
 const pendingReqs = new Map<number, (resolved: (string | null)[]) => void>();
 
@@ -288,22 +288,13 @@ function provideFileLinks(view: View, y: number, cb: (links: ILink[] | undefined
   const line = view.term.buffer.active.getLine(y - 1);
   if (!line) { cb(undefined); return; }
   const text = line.translateToString(true);
-  const found: { start: number; len: number; path: string; line?: number; col?: number }[] = [];
-  FILE_RE.lastIndex = 0;
-  for (let m: RegExpExecArray | null; (m = FILE_RE.exec(text));) {
-    const full = m[0];
-    const pathPart = full.replace(/(?::|\()\d+(?:[:,]\d+)?\)?$/, '');
-    // Skip things that are clearly part of a URL; the web-links addon handles those.
-    if (/[a-z]+:\/\/\S*$/i.test(text.slice(0, m.index))) { continue; }
-    found.push({ start: m.index, len: full.length, path: pathPart, line: m[1] ? +m[1] : undefined, col: m[2] ? +m[2] : undefined });
-  }
+  const found = findPaths(text);
   if (!found.length) { cb(undefined); return; }
 
   const build = (resolved: (string | null)[]) => {
     const links: ILink[] = [];
-    found.forEach((f, i) => {
-      const file = resolved[i];
-      if (!file) { return; }
+    for (const f of pickPaths(found, resolved)) {
+      const file = f.file;
       const range: IBufferRange = { start: { x: f.start + 1, y }, end: { x: f.start + f.len, y } };
       links.push({
         range,
@@ -312,7 +303,7 @@ function provideFileLinks(view: View, y: number, cb: (links: ILink[] | undefined
         hover: () => hoverLink(view, { url: [file, f.line, f.line && f.col].filter(Boolean).join(':') }, `${file}\n`),
         leave: () => hoverLink(view, undefined),
       });
-    });
+    }
     cb(links.length ? links : undefined);
   };
 
