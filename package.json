@@ -135,6 +135,11 @@
         "category": "JadedTerminal"
       },
       {
+        "command": "jadedterminal.setupClaudeHooks",
+        "title": "Set Up Claude Code Hooks",
+        "category": "JadedTerminal"
+      },
+      {
         "command": "jadedterminal.restoreClosed",
         "title": "Restore Recently Closed Terminal...",
         "category": "JadedTerminal",

@@ -14,6 +14,7 @@ Build: `npm run build`. Package: `npm run package`. Install with `code --install
 
 Agent status and resume need the hooks: Claude Code (`~/.claude/settings.json`), Codex (`~/.codex/hooks.json`) and Antigravity CLI (`~/.gemini/config/hooks.json`) hook commands run `node ~/.jadedterminal/hook.js claude|codex|agy`.
 
+- Claude Code: JadedTerminal offers to add its hooks when they are missing. **JadedTerminal: Set Up Claude Code Hooks** does it at any time. Your other settings are kept, and the previous file is saved as `settings.json.bak-jadedterminal`. Codex and Antigravity are set up by hand.
 - Codex only runs hooks you have trusted, and trust is tied to the exact command: after changing a hook command, approve it again in Codex (`/hooks`).
 - Antigravity's hooks.json has one named entry per hook. JadedTerminal uses `SessionStart`, `PreInvocation` (the first one of a turn counts as a new prompt) and `Stop`:
 
