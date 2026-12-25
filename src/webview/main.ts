@@ -890,6 +890,7 @@ function renderToolbar(kind: 'view' | 'editor'): void {
   const spacer = document.createElement('span');
   spacer.className = 'spacer';
   bar.appendChild(spacer);
+  bar.appendChild(button('globe', 'Open VS Code Browser', () => cmd('openBrowser')));
   if (kind === 'view') {
     bar.append(
       button('go-to-file', 'Open in Editor (moves JadedTerminal into an editor tab)', () => cmd('openInEditor')),

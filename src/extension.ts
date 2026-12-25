@@ -1439,6 +1439,11 @@ class Manager implements vscode.WebviewViewProvider, vscode.Disposable {
       await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
     });
     reg('moveToPanel', () => this.moveToPanel());
+    reg('openBrowser', async () => {
+      // Without a URL this opens an empty browser tab. Older versions lack it: Simple Browser asks for a URL instead.
+      try { await vscode.commands.executeCommand('workbench.action.browser.open'); }
+      catch { await vscode.commands.executeCommand('simpleBrowser.show'); }
+    });
     reg('split', arg => {
       const id = this.termArg(arg);
       if (id) { this.splitTerminal(id); } else { this.newTerminal(); }
