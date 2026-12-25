@@ -2,7 +2,7 @@
   "name": "jadedterminal",
   "displayName": "JadedTerminal",
   "description": "A terminal panel with grouped terminal list, a fixed name/icon header per terminal and colour-coded borders.",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "jadedsoftware",
   "license": "MIT",
   "repository": {
@@ -161,6 +161,12 @@
         "title": "Open JadedTerminal in Editor",
         "category": "JadedTerminal",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "jadedterminal.openBrowser",
+        "title": "Open VS Code Browser",
+        "category": "JadedTerminal",
+        "icon": "$(globe)"
       },
       {
         "command": "jadedterminal.saveLayoutPreset",
@@ -333,6 +339,11 @@
           "command": "jadedterminal.openInNewWindow",
           "when": "view == jadedterminal.view",
           "group": "navigation@6"
+        },
+        {
+          "command": "jadedterminal.openBrowser",
+          "when": "view == jadedterminal.view",
+          "group": "navigation@7"
         }
       ],
       "webview/context": [
@@ -680,6 +691,7 @@
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc --noEmit -p .",
+    "test": "node --test test/pathlinks.test.ts",
     "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license"
   },
   "devDependencies": {
